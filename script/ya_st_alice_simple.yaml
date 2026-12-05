@@ -1,17 +1,20 @@
-# id: homeassistant_script_alisa_umnyi_rupor_v4.7
+# id: homeassistant_script_alisa_umnyi_rupor_v4.8
 blueprint:
   name: "Алиса: Умный рупор Multi TTS+Play Media"
+  author: Eugen417
   description: >
-    v4.7 Cкрипт уведомлений. Мульти-выбор колонок с сохранением индивидуальной
-    громкости, база звуков, выбор метода отправки (Произнести текст / Выполнить
-    команду). Умные стратегии громкости (проверка воспроизведения медиа, защита от
-    скачков). Полная база звуков и эффектов.
-    
-    > ⚠️ **ВНИМАНИЕ:** Если в предыдущих автоматизациях, использующих этот скрипт(v4.6), был настроен Шёпот, то удалите из затронутых автоматизаций часть кода: is_whisper: false и настройте шёпот повторно в разделе эффекты.
-    
-    **Использование:** После сохранения этого блюпринта в виде скрипта, в любой вашей автоматизации в блоке "Тогда" выберите "Выполнить действие", находите ваш скрипт "Алиса: Умный рупор" и настраивайте удобный визуальный интерфейс!
+    v4.8 Скрипт уведомлений и голосовых диалогов для Яндекс Станций.
+    Мульти-выбор колонок с сохранением индивидуальной громкости, пропуск
+    недоступных устройств, режим диалога (ожидание ответа без слова «Алиса»),
+    умные стратегии громкости (защита музыки и ночного режима), запуск чистых
+    звуковых эффектов без текста, полная база звуков и SSML-эффектов.
+
+    > ⚠️ **ВНИМАНИЕ:** Если в старых автоматизациях (до v4.7) был настроен Шёпот, удалите из них строку `is_whisper: false` и выберите «Шёпот» в поле «Эффект».
+
+    **Использование:** Сохраните этот чертёж как скрипт, затем в любой автоматизации в блоке «Тогда» выберите «Выполнить действие» → ваш скрипт «Алиса: Умный рупор» и настройте параметры в визуальной форме!
   domain: script
-  source_url: https://raw.githubusercontent.com/Eugen417/homeassistant-blueprints/main/script/ya_st_alice_simple.yaml
+  homeassistant:
+    min_version: "2024.10.0"
   input: {}
 
 icon: mdi:account-voice
@@ -21,7 +24,7 @@ max: 10
 fields:
   target_station:
     name: Колонка
-    description: Выберите одну или несколько колонок (кликните в поле ниже)
+    description: Выберите одну или несколько колонок (недоступные в момент вызова будут безопасно пропущены)
     required: true
     selector:
       entity:
@@ -31,14 +34,16 @@ fields:
   method:
     name: Режим работы
     description: >-
-      Выберите, что должна сделать колонка: просто сказать текст или выполнить
-      его как команду.
+      Выберите, что должна сделать колонка: произнести текст, задать вопрос с
+      ожиданием ответа или выполнить команду.
     default: play_media
     selector:
       select:
         options:
-          - label: 🗣️ Произнести текст (Надежный)
+          - label: 🗣️ Произнести текст (Надёжный)
             value: play_media
+          - label: 💬 Диалог (сказать и слушать ответ без «Алиса»)
+            value: dialog
           - label: ⚙️ Тихая команда (без смены громкости)
             value: command
           - label: 🎶 Команда на музыку (установит громкость, без возврата)
@@ -48,23 +53,23 @@ fields:
   message:
     name: Сообщение
     description: >-
-      Текст для озвучивания или текст команды. Также можно использовать SSML-теги 
-      для наложения разных эффектов в рамках одного сообщения. 
-      Пример: <speaker effect="megaphone">Ехал Грека через реку <speaker effect="-">видит Грека в реке рак
-    required: true
+      Текст для озвучивания, вопроса или команды (можно оставить пустым, если выбран только «Звук перед фразой»).
+      Поддерживаются SSML-теги внутри текста.
+      Пример: <speaker effect="megaphone">Ехал Грека через реку <speaker effect="-">видит Грека в реке рак.
+      Для добавления задержки используйте тег sil<[600]> (время указывается в миллисекундах).
+    default: ""
     selector:
       text:
         multiline: true
   volume_level:
     name: Громкость уведомления
-    description: Уровень громкости (0.1 - тихо, 1.0 - максимум). Оставьте 0 для текущей.
-    required: true
+    description: Уровень громкости (0.05 - шёпотом ночью, 1.0 - максимум). Оставьте 0 для текущей.
     default: 0.5
     selector:
       number:
         min: 0
         max: 1
-        step: 0.1
+        step: 0.05
         mode: slider
   volume_strategy:
     name: Стратегия громкости
@@ -85,21 +90,19 @@ fields:
             value: ignore
   restore_volume_level:
     name: Громкость возврата
-    description: Громкость после прочтения (0 - умно вернуть ту, что была у КАЖДОЙ колонки)
-    required: true
+    description: Громкость после прочтения (0 - умно вернуть ту, что была у КАЖДОЙ затронутой колонки)
     default: 0
     selector:
       number:
         min: 0
         max: 1
-        step: 0.1
+        step: 0.05
         mode: slider
   extra_delay:
     name: Дополнительная пауза (сек)
     description: >-
-      Дополнительное время ожидания перед возвратом громкости (на случай длинных
-      звуков)
-    required: true
+      Дополнительное время ожидания перед возвратом громкости и следующим
+      сообщением в очереди (для режима «Диалог» автоматически добавляется ещё +6 сек)
     default: 5
     selector:
       number:
@@ -483,35 +486,47 @@ fields:
 
 sequence:
   - variables:
-      stations: |-
-        {% if target_station is string %}
-          {{ [target_station] }}
-        {% elif target_station is iterable %}
-          {{ target_station | list }}
+      raw_stations: >-
+        {% if target_station is defined %}
+          {% if target_station is string %}
+            {{ [target_station] }}
+          {% elif target_station is iterable %}
+            {{ target_station | list }}
+          {% else %}
+            {{ [] }}
+          {% endif %}
         {% else %}
-          []
+          {{ [] }}
         {% endif %}
-      safe_vol: "{{ volume_level | default(0.5) | float }}"
-      safe_restore: "{{ restore_volume_level | default(0) | float }}"
-      safe_delay_extra: "{{ extra_delay | default(5) | int }}"
-      safe_method: "{{ method | default('play_media') }}"
-      safe_vol_strategy: "{{ volume_strategy | default('smart') }}"
-      safe_prefix: "{{ prefix_sound | default('') }}"
-      safe_voice: "{{ voice | default('') }}"
-      safe_effect: "{{ effect | default('') }}"
+      stations: >-
+        {{ raw_stations
+           | reject('is_state', 'unavailable')
+           | reject('is_state', 'unknown')
+           | list }}
+      safe_vol: "{{ (volume_level if volume_level is defined and volume_level is not none else 0.5) | float(0.5) }}"
+      safe_restore: "{{ (restore_volume_level if restore_volume_level is defined and restore_volume_level is not none else 0) | float(0) }}"
+      safe_delay_extra: "{{ (extra_delay if extra_delay is defined and extra_delay is not none else 5) | int(5) }}"
+      safe_method: "{{ method | default('play_media', true) }}"
+      safe_vol_strategy: "{{ volume_strategy | default('smart', true) }}"
+      safe_msg: "{{ (message if message is defined and message is not none else '') | string | trim }}"
+      safe_prefix: "{{ (prefix_sound if prefix_sound is defined and prefix_sound is not none else '') | string | trim }}"
+      safe_voice: "{{ (voice if voice is defined and voice is not none else '') | string | trim }}"
+      safe_effect: "{{ (effect if effect is defined and effect is not none else '') | string | trim }}"
+      clean_text_len: "{{ safe_msg | regex_replace('<[^>]+>', '') | trim | length }}"
       original_volumes: |-
-        {% set ns = namespace(v={}) %} {% for s in stations %}
+        {% set ns = namespace(v={}) %}
+        {% for s in stations %}
           {% set vol = state_attr(s, 'volume_level') | float(0.4) %}
           {% set ns.v = dict(ns.v, **{s: vol}) %}
-        {% endfor %} {{ dict(ns.v) }}
+        {% endfor %}
+        {{ dict(ns.v) }}
       stations_to_change_vol: >-
-        {% set ns = namespace(change=[]) %} {% if safe_vol > 0 and
-        safe_vol_strategy != 'ignore' %}
+        {% set ns = namespace(change=[]) %}
+        {% if safe_vol > 0 and safe_vol_strategy != 'ignore' %}
           {% for s in stations %}
             {% set cur = original_volumes.get(s, 0.4) %}
             {% set is_playing = is_state(s, 'playing') %}
             {% set should_change = false %}
-            
             {% if safe_vol_strategy == 'force' %}
               {% if (cur - safe_vol) | abs > 0.01 %}
                 {% set should_change = true %}
@@ -527,38 +542,58 @@ sequence:
                 {% set should_change = true %}
               {% endif %}
             {% endif %}
-            
             {% if should_change %}
               {% set ns.change = ns.change + [s] %}
             {% endif %}
           {% endfor %}
-        {% endif %} {{ ns.change }}
-      compiled_message: |-
+        {% endif %}
+        {{ ns.change }}
+      stations_to_restore: >-
+        {% if safe_vol_strategy == 'ignore' %}
+          {{ [] }}
+        {% elif safe_restore > 0 %}
+          {{ stations }}
+        {% else %}
+          {{ stations_to_change_vol }}
+        {% endif %}
+      compiled_message: >-
         {% set tags = [] %}
         {% if safe_prefix != "" %}
           {% set tags = tags + ['<speaker audio="' ~ safe_prefix ~ '">'] %}
         {% endif %}
-        {% if safe_voice != "" %}
-          {% set tags = tags + ['<speaker voice="' ~ safe_voice ~ '">'] %}
+        {% if safe_msg != "" %}
+          {% if safe_voice != "" %}
+            {% set tags = tags + ['<speaker voice="' ~ safe_voice ~ '">'] %}
+          {% endif %}
+          {% if safe_effect == 'whisper' %}
+            {% set tags = tags + ['<speaker is_whisper="true">'] %}
+          {% elif safe_effect != "" %}
+            {% set tags = tags + ['<speaker effect="' ~ safe_effect ~ '">'] %}
+          {% endif %}
         {% endif %}
-        {% if safe_effect == 'whisper' %}
-          {% set tags = tags + ['<speaker is_whisper="true">'] %}
-        {% elif safe_effect != "" %}
-          {% set tags = tags + ['<speaker effect="' ~ safe_effect ~ '">'] %}
-        {% endif %}
-        {{ tags | join(' ') }} {{ message }}
+        {{ (tags + ([safe_msg] if safe_msg != "" else [])) | join(' ') }}
 
   - if:
       - condition: template
         value_template: >-
-          {{ safe_method in ['play_media', 'tts', 'command_media'] and
-          (stations_to_change_vol | length > 0) }}
+          {{ (stations | length == 0) or
+             (safe_method in ['command', 'command_media'] and safe_msg == '') or
+             (safe_method not in ['command', 'command_media'] and compiled_message == '') }}
+    then:
+      - stop: "Нет доступных колонок в сети или передано пустое сообщение"
+
+  - if:
+      - condition: template
+        value_template: >-
+          {{ safe_method in ['play_media', 'dialog', 'tts', 'command_media'] and
+             (stations_to_change_vol | length > 0) }}
     then:
       - action: media_player.volume_set
         target:
           entity_id: "{{ stations_to_change_vol }}"
         data:
           volume_level: "{{ safe_vol }}"
+        continue_on_error: true
       - delay: "00:00:00.5"
 
   - choose:
@@ -572,6 +607,18 @@ sequence:
             data:
               message: "{{ compiled_message }}"
               cache: false
+            continue_on_error: true
+      - conditions:
+          - condition: template
+            value_template: "{{ safe_method == 'dialog' }}"
+        sequence:
+          - action: media_player.play_media
+            target:
+              entity_id: "{{ stations }}"
+            data:
+              media_content_id: "{{ compiled_message }}"
+              media_content_type: dialog
+            continue_on_error: true
       - conditions:
           - condition: template
             value_template: "{{ safe_method in ['command', 'command_media'] }}"
@@ -580,8 +627,9 @@ sequence:
             target:
               entity_id: "{{ stations }}"
             data:
-              media_content_id: "{{ message }}"
+              media_content_id: "{{ safe_msg }}"
               media_content_type: command
+            continue_on_error: true
     default:
       - action: media_player.play_media
         target:
@@ -589,15 +637,20 @@ sequence:
         data:
           media_content_id: "{{ compiled_message }}"
           media_content_type: text
+        continue_on_error: true
 
   - if:
       - condition: template
-        value_template: "{{ safe_method in ['play_media', 'tts'] }}"
+        value_template: "{{ safe_method in ['play_media', 'dialog', 'tts'] }}"
     then:
       - delay:
-          seconds: "{{ (message | length * 0.13) | int + safe_delay_extra }}"
+          seconds: >-
+            {{ (clean_text_len * 0.13) | round(0, 'ceil') | int
+               + (2 if safe_prefix != '' else 0)
+               + (6 if safe_method == 'dialog' else 0)
+               + safe_delay_extra }}
       - repeat:
-          for_each: "{{ stations }}"
+          for_each: "{{ stations_to_restore }}"
           sequence:
             - variables:
                 target_rest_vol: >-
@@ -606,12 +659,11 @@ sequence:
                 current_after_tts: "{{ state_attr(repeat.item, 'volume_level') | float(0.4) }}"
             - if:
                 - condition: template
-                  value_template: >-
-                    {{ safe_vol_strategy != 'ignore' and (target_rest_vol -
-                    current_after_tts) | abs > 0.01 }}
+                  value_template: "{{ (target_rest_vol - current_after_tts) | abs > 0.01 }}"
               then:
                 - action: media_player.volume_set
                   target:
                     entity_id: "{{ repeat.item }}"
                   data:
                     volume_level: "{{ target_rest_vol }}"
+                  continue_on_error: true

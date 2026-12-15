@@ -1,506 +1,1694 @@
 blueprint:
-  name: 🪫 Battery Status Report (v4.7.6)
+  name: "🪫 Battery Status Report (v4.0.2 Smart HUD & Interactive Edition)"
   description: |
-    Creates two short reports (separated into "Replacement" and "Recharge") for devices whose charge is below the critical level.
-    Sends reports to the mobile device and/or Telegram at the specified time and days, indicating the type and quantity of batteries.
+    Intelligent battery health & inventory center for **HA-Battery Notes** (Home Assistant 2026.11+).
 
-    **FIX v4.7.6:** Replaced deprecated target parameter with chat_id for Telegram.
-    **FIX v3.7.4:** Critical fix for MarkdownV2 escaping in Telegram messages, which prevented short reports from being sent.
-
-    **Important requirement!** The **HA-Battery Notes** integration must be installed and configured for this automation to work.
+    **What's new in v4.0.2:**
+    • **Executive Balance HUD:** instant overview (`🟢 87 healthy · ♻️ 2 replace · 🔌 1 charge · 📡 1 offline`) without noisy walls of text.
+    • **State & Section Filters:** send alerts only when selected issues occur ("Quiet Guardian") and choose which categories to expand line-by-line.
+    • **Rich Visual Cards:** room context (`area_name`), charge progress bars (`▰▱▱▱▱`), battery lifespan since last replacement, stale sensor detector, and a **🛒 Buy Now** summary.
+    • **Interactive Inline Buttons (Telegram & VK Notify) + HA `todo` Sync:** refresh report, request full list, or add required cells to your HA shopping list in 1 tap.
+    • **Modern APIs & Smart Chunking:** `telegram_bot` via `data.entity_id`, `vk_notify`, `max_notify`, multi-device `mobile_app`, and HTML-safe page chunking.
+    • **100% Re-import Compatible:** all settings from previous V3/V4 automations are preserved seamlessly.    
   domain: automation
+  author: Eugen417
+  homeassistant:
+    min_version: "2026.11.0"
   source_url: https://raw.githubusercontent.com/Eugen417/homeassistant-blueprints/main/automation/devices/Battery_Report_V3.4_EN.yaml
 
   input:
-    # 1. TRIGGERS
-    trigger_time:
-      name: ⏰ Start Time
-      description: Daily check time (e.g., 08:00:00).
-      selector:
-        time:
-    trigger_days:
-      name: 🗓️ Days of the week for check (SHORT REPORT)
-      description: Select the days when the SHORT report should run (optional). If nothing is selected, it runs every day.
-      default: []
-      selector:
-        select:
-          multiple: true
-          options:
-            - label: Monday
-              value: Mon
-            - label: Tuesday
-              value: Tue
-            - label: Wednesday
-              value: Wed
-            - label: Thursday
-              value: Thu
-            - label: Friday
-              value: Fri
-            - label: Saturday
-              value: Sat
-            - label: Sunday
-              value: Sun
+    section_schedule:
+      name: "⏰ Schedule & State Filters"
+      icon: mdi:calendar-clock
+      collapsed: false
+      input:
+        trigger_time:
+          name: ⏰ Start Time
+          description: Daily scheduled check time (e.g., 08:00:00).
+          default: "08:00:00"
+          selector:
+            time:
+        trigger_days:
+          name: 🗓️ Days of the week for check (Short Report)
+          description: Days when the short report runs. Leave empty for every day.
+          default: []
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: Monday
+                  value: Mon
+                - label: Tuesday
+                  value: Tue
+                - label: Wednesday
+                  value: Wed
+                - label: Thursday
+                  value: Thu
+                - label: Friday
+                  value: Fri
+                - label: Saturday
+                  value: Sat
+                - label: Sunday
+                  value: Sun
+        trigger_on_states:
+          name: 🔔 Send report when these states exist
+          description: >-
+            Scheduled report is sent only if at least one device matches the selected states.
+            Include "All healthy" if you want a daily calm summary even when there are no issues.            
+          default:
+            - replace
+            - charge
+            - offline
+            - stale
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: "♻️ Needs battery replacement"
+                  value: replace
+                - label: "🔌 Needs battery charging"
+                  value: charge
+                - label: "📡 Offline (Unavailable / Unknown)"
+                  value: offline
+                - label: "⏳ Stale sensor (no report for N days)"
+                  value: stale
+                - label: "🟡 Low soon (below warning threshold)"
+                  value: warning
+                - label: "🟢 All healthy (always send daily summary)"
+                  value: healthy
+        include_sections:
+          name: 📋 Sections to expand in Short Report
+          description: >-
+            The top HUD line always shows counts for all active states
+            (e.g., "87 healthy · 2 replace · 1 offline"). Choose which sections to list item-by-item.            
+          default:
+            - replace
+            - shopping
+            - charge
+            - offline
+            - stale
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: "♻️ Devices needing battery replacement"
+                  value: replace
+                - label: "🛒 Shopping summary (types & quantities to buy)"
+                  value: shopping
+                - label: "🔌 Devices needing recharge"
+                  value: charge
+                - label: "📡 Offline devices (Unavailable / Unknown)"
+                  value: offline
+                - label: "⏳ Stale sensors"
+                  value: stale
+                - label: "🟡 Warning / replace soon"
+                  value: warning
+                - label: "⚡ Currently charging"
+                  value: charging
+                - label: "🟢 Full list of healthy devices"
+                  value: healthy
+                - label: "📦 Total battery inventory by cell type"
+                  value: inventory
+        report_layout:
+          name: 🗂️ Short Report Layout
+          description: Unified smart card (recommended) or two separate messages (Replacement + Recharge).
+          default: unified
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Unified Smart Card (HUD + selected sections)"
+                  value: unified
+                - label: "Two separate messages (Replacement + Recharge, V3 style)"
+                  value: split
 
-    # 2. DEVICES AND THRESHOLDS
+        send_full_report_option:
+          name: 📊 Send Full Report as a separate scheduled message?
+          description: Sends the complete ranked battery list and type inventory to selected messengers (Telegram, VK, Max).
+          default: false
+          selector:
+            boolean:
+        full_report_days:
+          name: 📅 Days of the week for FULL REPORT
+          description: Days when the full report is sent (when enabled above). Leave empty for daily sending.
+          default: []
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: Monday
+                  value: Mon
+                - label: Tuesday
+                  value: Tue
+                - label: Wednesday
+                  value: Wed
+                - label: Thursday
+                  value: Thu
+                - label: Friday
+                  value: Fri
+                - label: Saturday
+                  value: Sat
+                - label: Sunday
+                  value: Sun
 
-    mobile_notify_target:
-      name: 📱 Mobile Device (Home Assistant App)
-      description: Select ONE device for push notifications. Leave empty if not needed.
-      default: ""
-      selector:
-        device:
-          integration: mobile_app
+    section_thresholds:
+      name: "⚠️ Thresholds & Device Filtering"
+      icon: mdi:battery-alert-variant-outline
+      collapsed: false
+      input:
+        critical_level:
+          name: ⚠️ Critical Level — Disposable Batteries (%)
+          description: Below this level a device is marked as requiring battery replacement.
+          default: 15
+          selector:
+            number:
+              min: 1
+              max: 99
+              step: 1
+              unit_of_measurement: "%"
+              mode: box
+        critical_rechargeable_level:
+          name: 🔌 Critical Level — Rechargeable Batteries (%)
+          description: Below this level a rechargeable device is marked as requiring charging.
+          default: 20
+          selector:
+            number:
+              min: 1
+              max: 99
+              step: 1
+              unit_of_measurement: "%"
+              mode: box
+        warning_level:
+          name: 🟡 Warning / Low Soon Level (%)
+          description: Threshold for the yellow "Low soon" indicator (above critical levels).
+          default: 35
+          selector:
+            number:
+              min: 5
+              max: 99
+              step: 1
+              unit_of_measurement: "%"
+              mode: box
+        stale_days:
+          name: ⏳ Stale Sensor Threshold (days without report)
+          description: Flag sensors that are online but have not reported to Battery Notes for more than N days (0 to disable).
+          default: 30
+          selector:
+            number:
+              min: 0
+              max: 365
+              step: 1
+              unit_of_measurement: "d"
+              mode: box
+        excluded_sensors:
+          name: 🗑️ Excluded Sensors, Devices, or Areas
+          description: Selected sensors, devices, or entire areas will be excluded from reports.
+          default:
+            entity_id: []
+          selector:
+            target:
+              entity:
+                - domain: sensor
+                  device_class: battery
+        force_rechargeable_sensors:
+          name: 🔋 Force Rechargeable Classification
+          description: Sensors or devices that should always be treated as rechargeable.
+          default:
+            entity_id: []
+          selector:
+            target:
+              entity:
+                - domain: sensor
+                  device_class: battery
 
-    telegram_notify_target:
-      name: 💬 Telegram Notification Target
-      description: Select entities for your Telegram service (notify.telegram_bot_...). Their IDs will be extracted automatically.
-      default:
-        entity_id: []
-      selector:
-        target:
-          entity:
-            - domain: notify
+    section_targets:
+      name: "💬 Delivery Channels, Buttons & Shopping List"
+      icon: mdi:message-badge-outline
+      collapsed: false
+      input:
+        mobile_notify_target:
+          name: 📱 Primary Mobile Device (Home Assistant App)
+          description: Device for push notifications (leave empty if not needed).
+          default: ""
+          selector:
+            device:
+              integration: mobile_app
+        additional_mobile_targets:
+          name: 📱 Additional Mobile Devices
+          description: Select extra phones or tablets for push notifications.
+          default: []
+          selector:
+            device:
+              integration: mobile_app
+              multiple: true
+        telegram_notify_target:
+          name: 💬 Telegram Bot Targets
+          description: Select Telegram chat/group notify entities (notify.telegram_bot_*).
+          default:
+            entity_id: []
+          selector:
+            target:
+              entity:
+                - domain: notify
+                  integration: telegram_bot
+        vk_notify_target:
+          name: "💬 VK Notify Targets"
+          description: "Select VK Notify entities (notify.vk_notify_*). Supports HTML & inline buttons."
+          default:
+            entity_id: []
+          selector:
+            target:
+              entity:
+                - domain: notify
+                  integration: vk_notify
+        max_notify_target:
+          name: "💬 Max Notify Targets"
+          description: "Select Max Notify entities (HTML format)."
+          default:
+            entity_id: []
+          selector:
+            target:
+              entity:
+                - domain: notify
+        enable_interactive_buttons:
+          name: 🎛️ Interactive Inline Buttons (Telegram & VK Notify)
+          description: Attach "🔄 Refresh", "📊 Full List", and "🛒 Add to Shopping List" buttons under reports.
+          default: true
+          selector:
+            boolean:
+        todo_shopping_entity:
+          name: 🛒 Home Assistant Shopping List (todo.*)
+          description: Select a todo list (e.g., todo.shopping_list) for 1-tap deduplicated battery additions.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: todo
 
-    send_full_report_option:
-      name: 📊 Send Full Report as a second message (Telegram)?
-      description: Enable to receive a full list of all batteries.
-      default: false
-      selector:
-        boolean:
+    section_visual:
+      name: "🎨 Visual Card Styling"
+      icon: mdi:palette-outline
+      collapsed: true
+      input:
+        report_main_title:
+          name: 🏷️ Unified Card Main Title
+          default: "🔋 Home Battery Summary"
+          selector:
+            text:
+        show_area_name:
+          name: 🏠 Show Device Area / Room
+          default: true
+          selector:
+            boolean:
+        show_progress_bar:
+          name: 📶 Show Charge Progress Bar (▰▱▱▱▱)
+          default: true
+          selector:
+            boolean:
+        show_battery_age:
+          name: 📆 Show Lifespan Since Last Replacement
+          default: true
+          selector:
+            boolean:
 
-    full_report_days:
-      name: 📅 Days of the week for FULL REPORT (Telegram)
-      description: Select the days when the full report should be sent, if the option is enabled. Leave empty for daily sending.
-      default: []
-      selector:
-        select:
-          multiple: true
-          options:
-            - label: Monday
-              value: Mon
-            - label: Tuesday
-              value: Tue
-            - label: Wednesday
-              value: Wed
-            - label: Thursday
-              value: Thu
-            - label: Friday
-              value: Fri
-            - label: Saturday
-              value: Sat
-            - label: Sunday
-              value: Sun
-
-    critical_level:
-      name: ⚠️ Critical Level (%)
-      description: The charge level below which a device is marked as requiring RECHARGE/REPLACEMENT. Default is 15%.
-      default: 15
-      selector:
-        number:
-          min: 1
-          max: 99
-          step: 1
-          unit_of_measurement: "%"
-          mode: box
-
-    excluded_sensors:
-      name: 🗑️ Excluded Sensors ("Battery+")
-      description: Battery level sensors to exclude from the report. Select those marked as **"Battery+"**.
-      default:
-        entity_id: []
-      selector:
-        target:
-          entity:
-            - domain: sensor
-              device_class: battery
+    section_legacy_texts:
+      name: "📝 Custom Phrases & Titles"
+      icon: mdi:text-box-edit-outline
+      collapsed: true
+      input:
+        text_disposable_header:
+          name: 📝 Header (Short Report - REPLACE)
+          default: "♻️ <b>NEEDS REPLACEMENT</b>\n"
+          selector:
+            text:
+        text_disposable_action:
+          name: 📝 Line Template (Short Report - REPLACE)
+          default: "<b>%LEVEL%%</b> · %QTY% × %TYPE%"
+          selector:
+            text:
+        text_disposable_ok:
+          name: 📝 Message (REPLACE not needed)
+          default: "✅ All disposable batteries are above "
+          selector:
+            text:
+        text_rechargeable_header:
+          name: 📝 Header (Short Report - RECHARGE)
+          default: "🔌 <b>NEEDS RECHARGE</b>\n"
+          selector:
+            text:
+        text_rechargeable_action:
+          name: 📝 Line Template (Short Report - RECHARGE)
+          default: "<b>%LEVEL%%</b> · recharge needed"
+          selector:
+            text:
+        text_rechargeable_ok:
+          name: 📝 Message (RECHARGE not needed)
+          default: "✅ All rechargeable devices are above "
+          selector:
+            text:
+        text_full_replace_label:
+          name: 📝 Replace Badge (Full Report)
+          default: " · ♻️ <b>REPLACE</b>"
+          selector:
+            text:
+        text_full_charge_label:
+          name: 📝 Charge Badge (Full Report)
+          default: " · 🔌 <b>RECHARGE</b>"
+          selector:
+            text:
+        text_rechargeable_type:
+          name: 📝 Built-in Rechargeable Label
+          default: "Rechargeable"
+          selector:
+            text:
+        text_unknown_type:
+          name: 📝 Unknown Type Label
+          default: "Unspecified"
+          selector:
+            text:
+        text_summary_header:
+          name: 📝 Type Inventory Header
+          default: "📦 <b>BATTERY INVENTORY BY TYPE</b>\n"
+          selector:
+            text:
+        text_grand_total:
+          name: 📝 Grand Total Template
+          default: "<i>Total monitored cells in home:</i> <b>%TOTAL%</b> pcs"
+          selector:
+            text:
+        text_offline_header:
+          name: 📝 Offline Devices Header
+          default: "📡 <b>OFFLINE (Unavailable / Unknown)</b>"
+          selector:
+            text:
+        text_no_sensors:
+          name: 📝 No Sensors Found Message
+          default: "No HA-Battery Notes sensors found."
+          selector:
+            text:
+        text_no_summary_data:
+          name: 📝 No Inventory Data Message
+          default: "No battery type data available."
+          selector:
+            text:
+        title_short_replace_low:
+          name: 📱 Title (Short, Replace, Low)
+          default: "🔋 Battery: 🪫♻️ Replace below "
+          selector:
+            text:
+        title_short_replace_ok:
+          name: 📱 Title (Short, Replace, OK)
+          default: "🔋 Battery: Replacement not required"
+          selector:
+            text:
+        title_short_charge_low:
+          name: 📱 Title (Short, Recharge, Low)
+          default: "🔋 Battery: 🪫🔌 Recharge below "
+          selector:
+            text:
+        title_short_charge_ok:
+          name: 📱 Title (Short, Recharge, OK)
+          default: "🔋 Battery: Recharge not required"
+          selector:
+            text:
+        title_full_report:
+          name: 📊 Title (Full Report)
+          default: "📊 Full Home Battery Ranking"
+          selector:
+            text:
 
 variables:
   mobile_device_id: !input mobile_notify_target
+  additional_mobile_ids: !input additional_mobile_targets
   telegram_notify_entities: !input telegram_notify_target
+  vk_notify_target: !input vk_notify_target
+  max_notify_target: !input max_notify_target
+  enable_interactive_buttons: !input enable_interactive_buttons
+  todo_shopping_entities: !input todo_shopping_entity
+
   critical_threshold: !input critical_level
+  critical_rechargeable_threshold: !input critical_rechargeable_level
+  warning_threshold: !input warning_level
+  stale_days_limit: !input stale_days
   excluded_entity_ids: !input excluded_sensors
+  force_rechargeable_ids: !input force_rechargeable_sensors
+
+  trigger_days: !input trigger_days
+  trigger_on_states: !input trigger_on_states
+  include_sections: !input include_sections
+  report_layout: !input report_layout
   send_full_report: !input send_full_report_option
   full_report_days: !input full_report_days
-  trigger_days: !input trigger_days
 
-trigger:
-  - platform: time
+  report_main_title: !input report_main_title
+  show_area_name: !input show_area_name
+  show_progress_bar: !input show_progress_bar
+  show_battery_age: !input show_battery_age
+
+  text_disposable_header: !input text_disposable_header
+  text_disposable_action: !input text_disposable_action
+  text_disposable_ok: !input text_disposable_ok
+  text_rechargeable_header: !input text_rechargeable_header
+  text_rechargeable_action: !input text_rechargeable_action
+  text_rechargeable_ok: !input text_rechargeable_ok
+  text_full_replace_label: !input text_full_replace_label
+  text_full_charge_label: !input text_full_charge_label
+  text_rechargeable_type: !input text_rechargeable_type
+  text_unknown_type: !input text_unknown_type
+  text_summary_header: !input text_summary_header
+  text_grand_total: !input text_grand_total
+  text_offline_header: !input text_offline_header
+  text_no_sensors: !input text_no_sensors
+  text_no_summary_data: !input text_no_summary_data
+  title_short_replace_low: !input title_short_replace_low
+  title_short_replace_ok: !input title_short_replace_ok
+  title_short_charge_low: !input title_short_charge_low
+  title_short_charge_ok: !input title_short_charge_ok
+  title_full_report: !input title_full_report
+
+  inst_raw: >-
+    {% set raw_id = (this.attributes.get('id') if (this is defined and this.attributes is defined) else '')
+       or (this.entity_id if (this is defined and this.entity_id is defined) else 'batrep') %}
+    {{ (raw_id | string | regex_replace('[^a-zA-Z0-9]', ''))[-10:] or 'batrep' }}    
+  inst_tag: "{{ 'id' ~ (inst_raw | string | trim) }}"
+
+  tg_targets: >-
+    {% set e = [telegram_notify_entities.get('entity_id', []) if telegram_notify_entities is mapping else []] | flatten %}
+    {% set d = [telegram_notify_entities.get('device_id', []) if telegram_notify_entities is mapping else []] | flatten %}
+    {% set a = [telegram_notify_entities.get('area_id', []) if telegram_notify_entities is mapping else []] | flatten %}
+    {% set pool = integration_entities('telegram_bot') | list %}
+    {% set ns = namespace(ids=e) %}
+    {% for x in d %}{% set ns.ids = ns.ids + ((device_entities(x) | select('in', pool)) | list) %}{% endfor %}
+    {% for x in a %}{% set ns.ids = ns.ids + ((area_entities(x) | select('in', pool)) | list) %}{% endfor %}
+    {{ ns.ids | reject('none') | reject('==', '') | select('match', '^notify\\.') | unique | list }}    
+
+  vk_targets: >-
+    {% set e = [vk_notify_target.get('entity_id', []) if vk_notify_target is mapping else []] | flatten %}
+    {% set d = [vk_notify_target.get('device_id', []) if vk_notify_target is mapping else []] | flatten %}
+    {% set a = [vk_notify_target.get('area_id', []) if vk_notify_target is mapping else []] | flatten %}
+    {% set pool = integration_entities('vk_notify') | list %}
+    {% set ns = namespace(ids=e) %}
+    {% for x in d %}{% set ns.ids = ns.ids + ((device_entities(x) | select('in', pool)) | list) %}{% endfor %}
+    {% for x in a %}{% set ns.ids = ns.ids + ((area_entities(x) | select('in', pool)) | list) %}{% endfor %}
+    {{ ns.ids | reject('none') | reject('==', '') | select('match', '^notify\\.') | unique | list }}    
+
+  max_targets: >-
+    {% set e = [max_notify_target.get('entity_id', []) if max_notify_target is mapping else []] | flatten %}
+    {% set d = [max_notify_target.get('device_id', []) if max_notify_target is mapping else []] | flatten %}
+    {% set a = [max_notify_target.get('area_id', []) if max_notify_target is mapping else []] | flatten %}
+    {% set pool = integration_entities('max_notify') | list %}
+    {% set foreign = (integration_entities('telegram_bot') | list) + (integration_entities('vk_notify') | list) + (integration_entities('mobile_app') | list) %}
+    {% set ns = namespace(ids=e) %}
+    {% for x in d %}
+      {% set cand = (device_entities(x) | select('in', pool) | list) if (pool | length > 0) else (device_entities(x) | reject('in', foreign) | list) %}
+      {% set ns.ids = ns.ids + cand %}
+    {% endfor %}
+    {% for x in a %}
+      {% set cand = (area_entities(x) | select('in', pool) | list) if (pool | length > 0) else (area_entities(x) | reject('in', foreign) | list) %}
+      {% set ns.ids = ns.ids + cand %}
+    {% endfor %}
+    {{ ns.ids | reject('none') | reject('==', '') | select('match', '^notify\\.') | unique | list }}    
+
+  mobile_targets: >-
+    {{ ([mobile_device_id] + ([additional_mobile_ids] | flatten))
+       | reject('none') | reject('==', '') | unique | list }}    
+
+  todo_entities: >-
+    {{ [todo_shopping_entities] | flatten | reject('none') | reject('==', '') | unique | list }}    
+
+triggers:
+  - trigger: time
     at: !input trigger_time
+    id: schedule
+  - trigger: event
+    event_type: telegram_callback
+    id: tg_callback
+  - trigger: event
+    event_type: vk_notify_callback
+    id: vk_callback
 
-action:
-  # ----------------------------------------------------------------------
-  # 1. CALCULATION AND MESSAGE GENERATION (SHORT AND FULL)
-  # ----------------------------------------------------------------------
-  - alias: Calculate Reports
+conditions:
+  - condition: template
+    value_template: >-
+      {% set tid = (trigger.get('id') | default('', true)) if (trigger is defined and trigger is mapping) else 'manual' %}
+      {% if tid in ['manual', '', 'schedule'] %}
+        {{ true }}
+      {% elif tid == 'tg_callback' %}
+        {% set cb = (trigger.event.data.get('data') | default('', true)) | string %}
+        {% set cb_tag = (cb.split(':')[1] | string | trim) if (':' in cb) else '' %}
+        {{ enable_interactive_buttons
+           and (tg_targets | length > 0)
+           and cb.startswith('/batrep_')
+           and (cb_tag == '' or cb_tag in [inst_tag | string, inst_raw | string]) }}
+      {% elif tid == 'vk_callback' %}
+        {% set raw_p = trigger.event.data.get('payload', {}) %}
+        {% set p = ((raw_p | trim) | from_json(default={})) if (raw_p is string and (raw_p | trim).startswith('{') and (raw_p | trim).endswith('}')) else (raw_p if raw_p is mapping else {}) %}
+        {% set p_tag = (p.get('inst', '') | string | trim) if (p is mapping) else '' %}
+        {{ enable_interactive_buttons
+           and (trigger.event.data.get('entity_id') in vk_targets)
+           and (p is mapping and p.get('cmd') in ['batrep_ref', 'batrep_ful', 'batrep_tod'])
+           and (p_tag in ['', 'None', inst_tag | string, inst_raw | string]) }}
+      {% else %}
+        {{ false }}
+      {% endif %}      
+
+mode: queued
+max: 10
+
+actions:
+
+  - alias: Collect Battery Notes Telemetry & Build Cards
     variables:
-      threshold: "{{ critical_threshold | int }}"
-      exclude_list: "{{ excluded_entity_ids.entity_id | default([]) }}"
+      trig_id: >-
+        {{ (trigger.get('id') | default('', true)) if (trigger is defined and trigger is mapping) else 'manual' }}        
+      is_tg_cb: "{{ trig_id == 'tg_callback' }}"
+      is_vk_cb: "{{ trig_id == 'vk_callback' }}"
+      is_callback: "{{ is_tg_cb or is_vk_cb }}"
+      is_manual: "{{ trig_id in ['manual', ''] }}"
+      cb_action: >-
+        {% if is_tg_cb %}
+          {% set d = (trigger.event.data.get('data') | default('', true)) | string %}
+          {% set cmd = d.split(':')[0] %}
+          {{ 'refresh' if cmd == '/batrep_ref' else ('full' if cmd == '/batrep_ful' else ('todo' if cmd == '/batrep_tod' else 'none')) }}
+        {% elif is_vk_cb %}
+          {% set raw_p = trigger.event.data.get('payload', {}) %}
+          {% set p = ((raw_p | trim) | from_json(default={})) if (raw_p is string and (raw_p | trim).startswith('{') and (raw_p | trim).endswith('}')) else (raw_p if raw_p is mapping else {}) %}
+          {% set cmd = p.get('cmd', '') if p is mapping else '' %}
+          {{ 'refresh' if cmd == 'batrep_ref' else ('full' if cmd == 'batrep_ful' else ('todo' if cmd == 'batrep_tod' else 'none')) }}
+        {% else %}
+          none
+        {% endif %}        
+      cb_is_topic: >-
+        {% if is_tg_cb and (trigger.event.data.get('message') is mapping) %}
+          {% set m = trigger.event.data.get('message') %}
+          {{ (m.get('is_topic_message') == true) and (m.get('message_thread_id') | is_number) and ((m.get('message_thread_id') | int(0)) > 0) }}
+        {% else %}
+          {{ false }}
+        {% endif %}        
+      cb_thread_id: >-
+        {{ (trigger.event.data.get('message', {}).get('message_thread_id') | int(0)) if cb_is_topic else 0 }}        
 
-      # Disposable Batteries Message (Replacement) - SHORT REPORT 1
-      disposable_message: >-
-        {% set ns = namespace(disposable_lines=[]) %}
+      telemetry: >-
+        {% set thr_disp = critical_threshold | int(15) %}
+        {% set thr_chg = critical_rechargeable_threshold | int(20) %}
+        {% set thr_warn = [warning_threshold | int(35), thr_disp + 1, thr_chg + 1] | max %}
+        {% set stale_lim = stale_days_limit | int(30) %}
+        {% set use_warning = ('warning' in include_sections) or ('warning' in trigger_on_states) %}
+        {% set ts_now = as_timestamp(now()) %}
+
+        {% set ex_e = [excluded_entity_ids.get('entity_id', []) if excluded_entity_ids is mapping else []] | flatten %}
+        {% set ex_d = [excluded_entity_ids.get('device_id', []) if excluded_entity_ids is mapping else []] | flatten %}
+        {% set ex_a = [excluded_entity_ids.get('area_id', []) if excluded_entity_ids is mapping else []] | flatten %}
+        {% set ns_ex = namespace(ids=ex_e) %}
+        {% for d in ex_d %}{% set ns_ex.ids = ns_ex.ids + (device_entities(d) | list) %}{% endfor %}
+        {% for a in ex_a %}{% set ns_ex.ids = ns_ex.ids + (area_entities(a) | list) %}{% endfor %}
+        {% set exclude_set = ns_ex.ids | reject('none') | reject('==', '') | unique | list %}
+
+        {% set fc_e = [force_rechargeable_ids.get('entity_id', []) if force_rechargeable_ids is mapping else []] | flatten %}
+        {% set fc_d = [force_rechargeable_ids.get('device_id', []) if force_rechargeable_ids is mapping else []] | flatten %}
+        {% set fc_a = [force_rechargeable_ids.get('area_id', []) if force_rechargeable_ids is mapping else []] | flatten %}
+        {% set ns_fc = namespace(ids=fc_e) %}
+        {% for d in fc_d %}{% set ns_fc.ids = ns_fc.ids + (device_entities(d) | list) %}{% endfor %}
+        {% for a in fc_a %}{% set ns_fc.ids = ns_fc.ids + (area_entities(a) | list) %}{% endfor %}
+        {% set force_chg_set = ns_fc.ids | reject('none') | reject('==', '') | unique | list %}
+
+        {% set ns_chg = namespace(devs=[]) %}
+        {% for bs in states.binary_sensor %}
+          {% if bs.state == 'on' and (bs.attributes.get('device_class') == 'battery_charging' or bs.entity_id.endswith('_charging') or bs.entity_id.endswith('_is_charging')) %}
+            {% set d = device_id(bs.entity_id) %}
+            {% if d %}{% set ns_chg.devs = ns_chg.devs + [d] %}{% endif %}
+          {% endif %}
+        {% endfor %}
+
+        {% set ns = namespace(
+          total_devices=0, grand_qty=0, lvl_sum=0, lvl_cnt=0,
+          replace_items=[], charge_items=[], offline_disp=[], offline_chg=[], offline_all=[],
+          stale_items=[], warning_items=[], charging_items=[], healthy_items=[], full_online=[],
+          shop_map={}, inv_map={}
+        ) %}
+
         {% for sensor in states.sensor %}
-          {% if sensor.attributes.battery_last_reported_level is defined and sensor.entity_id not in exclude_list %}
-            {% set name = sensor.attributes.friendly_name | default(sensor.entity_id) %}
-            {% set numerical_level = sensor.attributes.battery_last_reported_level | float(default=-1) | int(default=-1) %}
-            {% if numerical_level >= 0 and numerical_level < threshold %}
-              {% set battery_type = sensor.attributes.battery_type | default('Unknown') %}
-              {# Remove " Battery+" from the sensor name #}
-              {% set cleaned_name = name | replace(' Battery+', '') | trim %}
-              {% set is_rechargeable = (battery_type == 'Rechargeable' or 'F946B' in cleaned_name or 'F966B' in cleaned_name or 'privod' in cleaned_name) %}
-              {% if not is_rechargeable %}
-                {% set battery_quantity = sensor.attributes.battery_quantity | default('1') %}
-                {% set line = cleaned_name ~ ": " ~ numerical_level ~ "% ♻️ REPLACE! (Type: " ~ battery_type ~ ", Qty: " ~ battery_quantity ~ ")" %}
-                {% set ns.disposable_lines = ns.disposable_lines + [{ 'level': numerical_level, 'line': line }] %}
-              {% endif %}
+          {% set attrs = sensor.attributes %}
+          {% set eid = sensor.entity_id %}
+          {% set src_eid = (attrs.get('source_entity_id') or '') | string %}
+          {% set is_bn = (attrs.battery_last_reported_level is defined)
+             or (attrs.get('device_class') == 'battery' and (attrs.battery_type is defined or attrs.battery_type_and_quantity is defined)) %}
+          {% if is_bn and (eid not in exclude_set) and (not src_eid or src_eid not in exclude_set) %}
+            {% set ns.total_devices = ns.total_devices + 1 %}
+            {% set dev_raw = (device_name(eid) or (device_name(src_eid) if src_eid else '') or attrs.get('device_name') or '') | string | trim %}
+            {% set ent_raw = (entity_name(eid, fallback=True) or '') | string | trim %}
+            {% set ent_clean = ent_raw
+               | regex_replace('\\s*(Батарея\\+|Battery\\+|Batterie\\+|Акумулятор\\+)\\s*$', '')
+               | regex_replace('\\s+(Батарея|Battery|Уровень заряда|Battery level|Battery Level)\\s*$', '')
+               | trim %}
+            {% if dev_raw and (not ent_clean or (ent_clean | lower == dev_raw | lower)) %}
+              {% set clean_name = dev_raw %}
+            {% elif dev_raw and (ent_clean | lower).startswith(dev_raw | lower) %}
+              {% set clean_name = ent_clean %}
+            {% elif dev_raw and ent_clean %}
+              {% set clean_name = dev_raw ~ ' (' ~ ent_clean ~ ')' %}
+            {% else %}
+              {% set clean_name = ent_clean if ent_clean else eid %}
             {% endif %}
-          {% endif %}
-        {% endfor %}
-        {% set sorted_disposable = ns.disposable_lines | sort(attribute='level') %}
-        {% set disposable_output = sorted_disposable | map(attribute='line') | list %}
-        {% if disposable_output | length > 0 %}
-          {{ "⚠️ Devices requiring battery replacement:\n" ~ disposable_output | join('\n') }}
-        {% else %}
-          {# FIX v3.7.3: Removed redundant prefix "✅♻️ REPLACEMENT NOT REQUIRED" #}
-          {{ "All disposable batteries are above " ~ critical_threshold ~ "% charge." }}
-        {% endif %}
 
-      # Rechargeable Devices Message (Recharge) - SHORT REPORT 2
-      rechargeable_message: >-
-        {% set ns = namespace(rechargeable_lines=[]) %}
-        {% for sensor in states.sensor %}
-          {% if sensor.attributes.battery_last_reported_level is defined and sensor.entity_id not in exclude_list %}
-            {% set name = sensor.attributes.friendly_name | default(sensor.entity_id) %}
-            {% set numerical_level = sensor.attributes.battery_last_reported_level | float(default=-1) | int(default=-1) %}
-            {% if numerical_level >= 0 and numerical_level < threshold %}
-              {% set battery_type = sensor.attributes.battery_type | default('Unknown') %}
-              {# Remove " Battery+" from the sensor name #}
-              {% set cleaned_name = name | replace(' Battery+', '') | trim %}
-              {% set is_rechargeable = (battery_type == 'Rechargeable' or 'F946B' in cleaned_name or 'F966B' in cleaned_name or 'privod' in cleaned_name) %}
-              {% if is_rechargeable %}
-                {% set line = cleaned_name ~ ": " ~ numerical_level ~ "% 🔌 RECHARGE!" %}
-                {% set ns.rechargeable_lines = ns.rechargeable_lines + [{ 'level': numerical_level, 'line': line }] %}
-              {% endif %}
+            {% set area_raw = (area_name(eid) or (area_name(src_eid) if src_eid else '') or '') | string | trim %}
+            {% set esc_name = clean_name | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+            {% set esc_area = area_raw | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+            {% set has_area = show_area_name and (area_raw != '') and ((area_raw | lower) not in (clean_name | lower)) %}
+            {% set title_html = '<b>' ~ esc_name ~ '</b>' ~ (' <i>· ' ~ esc_area ~ '</i>' if has_area else '') %}
+
+            {% set raw_type = (attrs.get('battery_type') or '') | string | trim %}
+            {% set raw_tq = (attrs.get('battery_type_and_quantity') or '') | string | trim %}
+            {% set qty_raw = (attrs.get('battery_quantity') | default(1, true)) | int(1) %}
+            {% set qty = qty_raw if qty_raw > 0 else 1 %}
+            {% set ns.grand_qty = ns.grand_qty + qty %}
+
+            {% set dev_id = device_id(eid) or (device_id(src_eid) if src_eid else '') %}
+            {% set is_charging = (dev_id and dev_id in ns_chg.devs)
+               or (attrs.get('is_charging') == true)
+               or ('battery-charging' in ((attrs.get('icon') or '') | string | lower)) %}
+
+            {% set type_probe = (raw_type ~ ' ' ~ raw_tq) | lower %}
+            {% set custom_rech_l = (text_rechargeable_type | string | trim | lower) %}
+            {% set is_rech = (type_probe is search('rechargeable|built[_ -]?in|internal|li-?ion|li-?po|lipo|lifepo4|ni-?mh|ni-?cd|18650|21700|14500|16340|10440|pouch|\\busb\\b|аккум|акб|встроен|заряжаем|akku|recargable'))
+               or (custom_rech_l != '' and custom_rech_l in type_probe)
+               or (eid in force_chg_set)
+               or (src_eid != '' and src_eid in force_chg_set)
+               or is_charging %}
+
+            {% if raw_type == '' or (raw_type | lower == 'unknown') %}
+              {% set disp_type = text_rechargeable_type if is_rech else text_unknown_type %}
+            {% elif raw_type == 'Rechargeable' %}
+              {% set disp_type = text_rechargeable_type %}
+            {% else %}
+              {% set disp_type = raw_type %}
             {% endif %}
-          {% endif %}
-        {% endfor %}
-        {% set sorted_rechargeable = ns.rechargeable_lines | sort(attribute='level') %}
-        {% set rechargeable_output = sorted_rechargeable | map(attribute='line') | list %}
-        {% if rechargeable_output | length > 0 %}
-          {{ "⚠️ Devices requiring recharge:\n" ~ rechargeable_output | join('\n') }}
-        {% else %}
-          {# FIX v3.7.3: Removed redundant prefix "✅🔌 RECHARGE NOT REQUIRED" #}
-          {{ "All rechargeable devices are above " ~ critical_threshold ~ "% charge." }}
-        {% endif %}
+            {% set esc_type = disp_type | string | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+            {% set ns.inv_map = ns.inv_map | combine({disp_type: (ns.inv_map.get(disp_type, 0) + qty)}) %}
 
-      # REPORT 3: FULL LIST OF ALL BATTERIES (DETAILED MESSAGE BODY)
-      full_report_body_list: >-
-        {% set ns = namespace(all_lines=[]) %}
-        {# Fixed boundaries for color indicators in the full report (independent of critical_level) #}
-        {% set yellow_boundary = 40 %}
-        {% set red_boundary = 15 %}
-
-        {% for sensor in states.sensor %}
-          {% if sensor.attributes.battery_last_reported_level is defined and sensor.entity_id not in exclude_list %}
-            {% set name = sensor.attributes.friendly_name | default(sensor.entity_id) %}
-            {% set numerical_level = sensor.attributes.battery_last_reported_level | float(default=-1) | int(default=-1) %}
-
-            {% if numerical_level >= 0 %}
-              {% set battery_type = sensor.attributes.battery_type | default('Unknown') %}
-              {% set cleaned_name = name | replace(' Battery+', '') | trim %}
-              {% set is_rechargeable = (battery_type == 'Rechargeable' or 'F946B' in cleaned_name or 'F966B' in cleaned_name or 'privod' in cleaned_name) %}
-
-              {# 1. DEFINE COLOR STATUS (Based on fixed 15/40 thresholds) #}
-              {% set status_icon = '🟢' %}
-              {% if numerical_level < red_boundary %}
-                {% set status_icon = '🔴' %}
-              {% elif numerical_level < yellow_boundary %}
-                {% set status_icon = '🟡' %}
-              {% endif %}
-
-              {# 2. DEFINE ALERT TEXT LABEL (Based on user's critical_threshold) #}
-              {% set status_label = '' %}
-              {% if numerical_level < threshold %}
-                {% set status_label = ' ♻️ REPLACE!' if not is_rechargeable else ' 🔌 RECHARGE!' %}
-              {% endif %}
-
-              {# ADD DETAILS ONLY FOR disposable #}
-              {% set details = "" %}
-              {% if not is_rechargeable %}
-                {% set battery_quantity = sensor.attributes.battery_quantity | default('1') %}
-                {% set details = " (Type: " ~ battery_type ~ ", Qty: " ~ battery_quantity ~ ")" %}
-              {% endif %}
-
-              {% set line = status_icon ~ " " ~ cleaned_name ~ ": " ~ numerical_level ~ "%" ~ status_label ~ details %}
-              {% set ns.all_lines = ns.all_lines + [{ 'level': numerical_level, 'line': line }] %}
+            {% set ts_rep = as_timestamp(attrs.get('battery_last_replaced'), default=none) %}
+            {% set age_days = (((ts_now - ts_rep) / 86400) | int) if (ts_rep is not none and ts_now > ts_rep) else -1 %}
+            {% if show_battery_age and age_days >= 60 %}
+              {% set age_note = ' · lasted ~' ~ ((age_days / 30.4) | round(0) | int) ~ ' mo' %}
+            {% elif show_battery_age and age_days >= 1 %}
+              {% set age_note = ' · ' ~ age_days ~ ' d since replaced' %}
+            {% else %}
+              {% set age_note = '' %}
             {% endif %}
-          {% endif %}
-        {% endfor %}
-        {% set sorted_all = ns.all_lines | sort(attribute='level', reverse=true) %}
-        {% set all_output = sorted_all | map(attribute='line') | list %}
 
-        {% if all_output | length > 0 %}
-          {{ all_output | join('\n') }}
-        {% else %}
-          Battery sensors not found.
-        {% endif %}
+            {% set ts_last = as_timestamp(attrs.get('battery_last_reported'), default=none) %}
+            {% set silent_days = (((ts_now - ts_last) / 86400) | int) if (ts_last is not none and ts_now > ts_last) else -1 %}
 
-      # REPORT 4: BATTERY TYPE SUMMARY (Total Quantity of Elements)
-      battery_types_summary: >-
-        {% set ns = namespace(output_lines=[]) %}
-        {% set all_battery_sensors = states.sensor
-            | selectattr('attributes.battery_last_reported_level', 'defined')
-            | rejectattr('entity_id', 'in', exclude_list)
-            | list %}
-
-        {% set grouped_by_type = all_battery_sensors
-            | groupby('attributes.battery_type') %}
-
-        {% for type, sensors in grouped_by_type %}
-          {% set total_quantity = namespace(value=0) %}
-          {% for sensor in sensors %}
-            {# Extract and convert battery_quantity, default is 1 #}
-            {% set quantity = sensor.attributes.battery_quantity | default('1') | int(default=1) %}
-            {% set total_quantity.value = total_quantity.value + quantity %}
-          {% endfor %}
-
-          {# Replace "Rechargeable" with "Built-in Battery" for display #}
-          {% set display_type = type | default('Unknown Type') | string %}
-          {% if display_type == 'Rechargeable' %}
-            {% set display_type = 'Built-in Battery' %}
-          {% endif %}
-
-          {# Formatted string: • [Type] (Total: [Quantity] units) #}
-          {% set line = "• " ~ display_type ~ " (Total: " ~ total_quantity.value ~ " units)" %}
-          {% set ns.output_lines = ns.output_lines + [line] %}
-        {% endfor %}
-
-        {% if ns.output_lines | length > 0 %}
-          {{ "--- \n\n🔋 Battery Type Summary (Total quantity of elements):\n" ~ ns.output_lines | sort | join('\n') }}
-        {% else %}
-          No battery type data for the report.
-        {% endif %}
-
-  # ----------------------------------------------------------------------
-  # 2. SEND REPORT 1: DISPOSABLE (REPLACEMENT)
-  # ----------------------------------------------------------------------
-  - alias: Send Report 1 - Disposable (Conditional)
-    choose:
-      # Main Condition: Check days of the week for SHORT REPORT
-      - conditions:
-          - condition: template
-            value_template: >
-              {% set selected_days = trigger_days %}
-              {% if selected_days | length > 0 %}
-                {{ now().strftime('%a') in selected_days }}
+            {% if sensor.state in ['unavailable', 'unknown', 'none', 'None', ''] %}
+              {% set last_lvl = attrs.get('battery_last_reported_level') | float(-1) | round(0) | int(-1) %}
+              {% set last_hint = (' · last ' ~ last_lvl ~ '%' ~ (', ' ~ silent_days ~ ' d ago' if silent_days >= 1 else '')) if last_lvl >= 0 else '' %}
+              {% set off_line = '▪ ' ~ title_html ~ ' — <i>' ~ (sensor.state | string) ~ last_hint ~ '</i>' %}
+              {% set ns.offline_all = ns.offline_all + [off_line] %}
+              {% if is_rech %}
+                {% set ns.offline_chg = ns.offline_chg + [off_line] %}
               {% else %}
-                {{ true }}
+                {% set ns.offline_disp = ns.offline_disp + [off_line] %}
               {% endif %}
-        sequence:
-          # 2.1 Mobile App
-          - alias: Mobile App - Disposable Report (Conditional)
-            choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ mobile_device_id is not none and mobile_device_id != '' }}"
-                sequence:
-                  - service: notify.mobile_app_{{ device_attr(mobile_device_id, 'name') | lower | replace(' ', '_') | replace('-', '_') }}
-                    data:
-                      # Dynamic title for mobile app
-                      title: >
-                        {% if disposable_message.startswith('⚠️') %}
-                          🔋 Battery+ Report: 🪫♻️ Charge < {{ critical_threshold }}%
-                        {% else %}
-                          🔋 Battery+ Report: Replacement not required
-                        {% endif %}
-                      message: "{{ disposable_message }}"
+            {% else %}
+              {% set raw_val = sensor.state if (sensor.state | is_number) else attrs.get('battery_last_reported_level', -1) %}
+              {% set parsed_lvl = raw_val | float(-1) | round(0) | int(-1) %}
+              {% if parsed_lvl >= 0 %}
+                {% set lvl = [0, [100, parsed_lvl] | min] | max %}
+                {% set ns.lvl_sum = ns.lvl_sum + lvl %}
+                {% set ns.lvl_cnt = ns.lvl_cnt + 1 %}
 
-          # 2.2 Telegram Bot Service
-          - alias: Telegram - Define target Chat IDs for Report 1
-            variables:
-              # EXTRACT ID and ADD HYPHEN FOR LONG IDs (GROUPS/CHANNELS)
-              target_chat_ids: >-
-                {% set selected_entities = telegram_notify_entities.entity_id | default([]) %}
-                {% set chat_id_strings = selected_entities | map('regex_replace', find='^.+_', replace='') | list %}
-                {% set ns = namespace(target_ids=[]) %}
-                {% for id_string in chat_id_strings %}
-                  {% set cleaned_id = id_string | string | trim %}
-                  {# If the ID is long (more than 10 chars) and does not start with a hyphen, add a hyphen #}
-                  {% if cleaned_id | length > 10 and not cleaned_id.startswith('-') %}
-                    {% set id_with_hyphen = '-' ~ cleaned_id %}
-                    {% set ns.target_ids = ns.target_ids + [id_with_hyphen] %}
-                  {% else %}
-                    {% set ns.target_ids = ns.target_ids + [cleaned_id] %}
-                  {% endif %}
-                {% endfor %}
-                {{ ns.target_ids }}
+                {% set segs = 0 if lvl < 10 else (1 if lvl < 30 else (2 if lvl < 50 else (3 if lvl < 70 else (4 if lvl < 90 else 5)))) %}
+                {% set bar = (('▰' * segs) ~ ('▱' * (5 - segs)) ~ ' ') if show_progress_bar else '' %}
+                {% set cell_spec = esc_type if is_rech else (qty ~ ' × ' ~ esc_type) %}
+                {% set eff_crit = thr_chg if is_rech else thr_disp %}
+                {% set is_stale = (not is_charging) and (lvl >= eff_crit) and (stale_lim > 0) and (silent_days >= stale_lim) %}
 
-          - alias: Telegram - Disposable Report (Conditional)
-            choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ target_chat_ids | length > 0 }}"
-                sequence:
-                  - service: telegram_bot.send_message
-                    data:
-                      chat_id: "{{ target_chat_ids }}" # Chat IDs with correctly added hyphen
-                      message: |
-                        {% set report_body = disposable_message %}
+                {% set full_icon = '⚡' if is_charging else ('🔴' if lvl < eff_crit else ('⏳' if is_stale else ('🟡' if lvl < thr_warn else '🟢'))) %}
+                {% set full_tag = '' if is_charging else (((text_full_charge_label if is_rech else text_full_replace_label) if lvl < eff_crit else (' · no report ' ~ silent_days ~ ' d' if is_stale else ''))) %}
+                {% set full_title_line = '<b>' ~ esc_name ~ '</b>' ~ (' · ' ~ esc_area if has_area else '') %}
+                {% set full_lvl_str = ('<b>' ~ lvl ~ '%</b>') if (not is_charging and lvl < eff_crit) else (lvl ~ '%') %}
+                {% set full_line = full_icon ~ ' ' ~ full_title_line ~ '\n   ' ~ bar ~ full_lvl_str ~ ' · ' ~ cell_spec ~ full_tag %}
+                {% set ns.full_online = ns.full_online + [{'level': lvl, 'line': full_line}] %}
 
-                        {# Form the header with Markdown formatting #}
-                        {% if report_body.startswith('⚠️') %}
-                          {% set header = '🔋 *Battery+ Report:* 🪫♻️ Charge < ' ~ critical_threshold ~ '%' %}
-                        {% else %}
-                          {% set header = '🔋 *Battery+ Report:* Replacement not required' %}
-                        {% endif %}
-
-                        {% set final_message = header ~ "\n\n" ~ report_body %}
-
-                        {# Full escaping of MarkdownV2 special characters. #}
-                        {% set escaped_message = final_message | replace('~', '\~') | replace('`', '\`') | replace('>', '\>') | replace('#', '\#') | replace('+', '\+') | replace('-', '\-') | replace('=', '\=') | replace('|', '\|') | replace('{', '\{') | replace('}', '\}') | replace('.', '\.') | replace('!', '\!') | replace('*', '\*') | replace('_', '\_') | replace('[', '\[') | replace(']', '\]') | replace('(', '\(') | replace(')', '\)') | replace('%', '\%') | replace('&', '\&') %}
-
-                        {# Restore asterisks for the header. Assume they are only used for bolding in the header (2 pcs). #}
-                        {% set restored_bold_message = escaped_message | replace('\*', '*', 2) %}
-
-                        {{ restored_bold_message }}
-                      parse_mode: markdownv2
-
-  # ----------------------------------------------------------------------
-  # 3. SEND REPORT 2: RECHARGEABLE (RECHARGE)
-  # ----------------------------------------------------------------------
-  - alias: Send Report 2 - Rechargeable (Conditional)
-    choose:
-      # Main Condition: Check days of the week for SHORT REPORT
-      - conditions:
-          - condition: template
-            value_template: >
-              {% set selected_days = trigger_days %}
-              {% if selected_days | length > 0 %}
-                {{ now().strftime('%a') in selected_days }}
+                {% if is_charging %}
+                  {% set chg_now_line = '▪ ' ~ title_html ~ '\n   ' ~ bar ~ '<b>' ~ lvl ~ '%</b> · ⚡ charging' %}
+                  {% set ns.charging_items = ns.charging_items + [{'level': lvl, 'line': chg_now_line}] %}
+                {% elif (not is_rech) and (lvl < thr_disp) %}
+                  {% set act_str = text_disposable_action
+                     | replace('%LEVEL%', lvl | string)
+                     | replace('%TYPE%', esc_type)
+                     | replace('%QTY%', qty | string) %}
+                  {% set rep_line = '▪ ' ~ title_html ~ '\n   ' ~ bar ~ act_str ~ ('<i>' ~ age_note ~ '</i>' if age_note else '') %}
+                  {% set ns.replace_items = ns.replace_items + [{'level': lvl, 'line': rep_line}] %}
+                  {% set ns.shop_map = ns.shop_map | combine({disp_type: (ns.shop_map.get(disp_type, 0) + qty)}) %}
+                {% elif is_rech and (lvl < thr_chg) %}
+                  {% set act_chg = text_rechargeable_action | replace('%LEVEL%', lvl | string) %}
+                  {% set chg_line = '▪ ' ~ title_html ~ '\n   ' ~ bar ~ act_chg ~ ' <i>(' ~ esc_type ~ ')</i>' %}
+                  {% set ns.charge_items = ns.charge_items + [{'level': lvl, 'line': chg_line}] %}
+                {% elif is_stale %}
+                  {% set st_line = '▪ ' ~ title_html ~ '\n   ' ~ bar ~ '<b>' ~ lvl ~ '%</b> · <i>no report ' ~ silent_days ~ ' d</i>' %}
+                  {% set ns.stale_items = ns.stale_items + [{'level': silent_days, 'line': st_line}] %}
+                {% elif use_warning and (lvl < thr_warn) %}
+                  {% set wrn_line = '▪ ' ~ full_title_line ~ ' — ' ~ bar ~ '<b>' ~ lvl ~ '%</b> (' ~ cell_spec ~ ')' %}
+                  {% set ns.warning_items = ns.warning_items + [{'level': lvl, 'line': wrn_line}] %}
+                {% else %}
+                  {% set ok_line = '▪ ' ~ full_title_line ~ ' — ' ~ lvl ~ '%' %}
+                  {% set ns.healthy_items = ns.healthy_items + [{'level': lvl, 'line': ok_line}] %}
+                {% endif %}
               {% else %}
-                {{ true }}
+                {% set esc_st = (sensor.state | string) | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                {% set bad_line = '▪ ' ~ title_html ~ ' — <i>' ~ esc_st ~ '</i>' %}
+                {% set ns.offline_all = ns.offline_all + [bad_line] %}
+                {% if is_rech %}
+                  {% set ns.offline_chg = ns.offline_chg + [bad_line] %}
+                {% else %}
+                  {% set ns.offline_disp = ns.offline_disp + [bad_line] %}
+                {% endif %}
               {% endif %}
-        sequence:
-          # 3.1 Mobile App
-          - alias: Mobile App - Rechargeable Report (Conditional)
-            choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ mobile_device_id is not none and mobile_device_id != '' }}"
-                sequence:
-                  - service: notify.mobile_app_{{ device_attr(mobile_device_id, 'name') | lower | replace(' ', '_') | replace('-', '_') }}
-                    data:
-                      # Dynamic title for mobile app
-                      title: >
-                        {% if rechargeable_message.startswith('⚠️') %}
-                          🔋 Battery+ Report: 🪫🔌 Charge < {{ critical_threshold }}%
-                        {% else %}
-                          🔋 Battery+ Report: Recharge not required
-                        {% endif %}
-                      message: "{{ rechargeable_message }}"
+            {% endif %}
+          {% endif %}
+        {% endfor %}
 
-          # 3.2 Telegram Bot Service
-          - alias: Telegram - Define target Chat IDs for Report 2
-            variables:
-              # EXTRACT ID and ADD HYPHEN FOR LONG IDs (GROUPS/CHANNELS)
-              target_chat_ids: >-
-                {% set selected_entities = telegram_notify_entities.entity_id | default([]) %}
-                {% set chat_id_strings = selected_entities | map('regex_replace', find='^.+_', replace='') | list %}
-                {% set ns = namespace(target_ids=[]) %}
-                {% for id_string in chat_id_strings %}
-                  {% set cleaned_id = id_string | string | trim %}
-                  {% if cleaned_id | length > 10 and not cleaned_id.startswith('-') %}
-                    {% set id_with_hyphen = '-' ~ cleaned_id %}
-                    {% set ns.target_ids = ns.target_ids + [id_with_hyphen] %}
-                  {% else %}
-                    {% set ns.target_ids = ns.target_ids + [cleaned_id] %}
-                  {% endif %}
-                {% endfor %}
-                {{ ns.target_ids }}
+        {% set cnt_rep = ns.replace_items | length %}
+        {% set cnt_chg = ns.charge_items | length %}
+        {% set cnt_off = ns.offline_all | length %}
+        {% set cnt_stl = ns.stale_items | length %}
+        {% set cnt_wrn = ns.warning_items | length %}
+        {% set cnt_act = ns.charging_items | length %}
+        {% set cnt_ok = ns.healthy_items | length %}
+        {% set avg_lvl = ((ns.lvl_sum / ns.lvl_cnt) | round(0) | int) if ns.lvl_cnt > 0 else 0 %}
 
-          - alias: Telegram - Rechargeable Report (Conditional)
-            choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ target_chat_ids | length > 0 }}"
-                sequence:
-                  - service: telegram_bot.send_message
-                    data:
-                      chat_id: "{{ target_chat_ids }}"
-                      message: |
-                        {% set report_body = rechargeable_message %}
+        {% set hud_parts = namespace(items=[]) %}
+        {% set hud_parts.items = hud_parts.items + ['🟢 <b>' ~ cnt_ok ~ '</b> healthy' ~ (' <i>(Ø ' ~ avg_lvl ~ '%)</i>' if ns.lvl_cnt > 0 else '')] %}
+        {% if cnt_rep > 0 %}{% set hud_parts.items = hud_parts.items + ['♻️ <b>' ~ cnt_rep ~ '</b> replace'] %}{% endif %}
+        {% if cnt_chg > 0 %}{% set hud_parts.items = hud_parts.items + ['🔌 <b>' ~ cnt_chg ~ '</b> charge'] %}{% endif %}
+        {% if cnt_off > 0 %}{% set hud_parts.items = hud_parts.items + ['📡 <b>' ~ cnt_off ~ '</b> offline'] %}{% endif %}
+        {% if cnt_stl > 0 %}{% set hud_parts.items = hud_parts.items + ['⏳ <b>' ~ cnt_stl ~ '</b> stale'] %}{% endif %}
+        {% if cnt_wrn > 0 and use_warning %}{% set hud_parts.items = hud_parts.items + ['🟡 <b>' ~ cnt_wrn ~ '</b> soon'] %}{% endif %}
+        {% if cnt_act > 0 %}{% set hud_parts.items = hud_parts.items + ['⚡ <b>' ~ cnt_act ~ '</b> charging'] %}{% endif %}
+        {% set hud_html = hud_parts.items | join(' · ') %}
 
-                        {# Form the header with Markdown formatting #}
-                        {% if report_body.startswith('⚠️') %}
-                          {% set header = '🔋 *Battery+ Report:* 🪫🔌 Charge < ' ~ critical_threshold ~ '%' %}
-                        {% else %}
-                          {% set header = '*🔋 Battery+ Report:* Recharge not required' %}
-                        {% endif %}
+        {% set ns_shop = namespace(parts=[], todo=[], total_pcs=0) %}
+        {% for btype, bqty in (ns.shop_map | dictsort) %}
+          {% set esc_bt = btype | string | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+          {% set ns_shop.parts = ns_shop.parts + [esc_bt ~ ' — <b>' ~ bqty ~ ' pcs</b>'] %}
+          {% set ns_shop.todo = ns_shop.todo + [{'type': btype | string, 'qty': bqty, 'summary': '🔋 Batteries ' ~ (btype | string) ~ ' — ' ~ bqty ~ ' pcs'}] %}
+          {% set ns_shop.total_pcs = ns_shop.total_pcs + bqty %}
+        {% endfor %}
+        {% set shop_html = ('🛒 <b>Buy for replacement:</b> ' ~ (ns_shop.parts | join(', '))) if (ns_shop.parts | length > 0) else '' %}
 
-                        {% set final_message = header ~ "\n\n" ~ report_body %}
+        {% set ns_inv = namespace(lines=[]) %}
+        {% for itype, iqty in (ns.inv_map | dictsort) %}
+          {% set esc_it = itype | string | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+          {% set ns_inv.lines = ns_inv.lines + ['• ' ~ esc_it ~ ' — ' ~ iqty ~ ' pcs'] %}
+        {% endfor %}
+        {% set inv_block_html = ((text_summary_header | trim) ~ '\n' ~ (ns_inv.lines | join('\n'))) if (ns_inv.lines | length > 0) else text_no_summary_data %}
 
-                        {# Full escaping of MarkdownV2 special characters. #}
-                        {% set escaped_message = final_message | replace('~', '\~') | replace('`', '\`') | replace('>', '\>') | replace('#', '\#') | replace('+', '\+') | replace('-', '\-') | replace('=', '\=') | replace('|', '\|') | replace('{', '\{') | replace('}', '\}') | replace('.', '\.') | replace('!', '\!') | replace('*', '\*') | replace('_', '\_') | replace('[', '\[') | replace(']', '\]') | replace('(', '\(') | replace(')', '\)') | replace('%', '\%') | replace('&', '\&') %}
+        {% set rep_lines = (ns.replace_items | sort(attribute='level') | map(attribute='line') | list) %}
+        {% set chg_lines = (ns.charge_items | sort(attribute='level') | map(attribute='line') | list) %}
+        {% set stl_lines = (ns.stale_items | sort(attribute='level', reverse=true) | map(attribute='line') | list) %}
+        {% set wrn_lines = (ns.warning_items | sort(attribute='level') | map(attribute='line') | list) %}
+        {% set act_lines = (ns.charging_items | sort(attribute='level') | map(attribute='line') | list) %}
+        {% set ok_lines = (ns.healthy_items | sort(attribute='level') | map(attribute='line') | list) %}
+        {% set full_lines = (ns.full_online | sort(attribute='level') | map(attribute='line') | list) %}
 
-                        {# Restore asterisks for the header. Assume they are only used for bolding in the header (2 pcs). #}
-                        {% set restored_bold_message = escaped_message | replace('\*', '*', 2) %}
+        {% set sec = namespace(blocks=[hud_html]) %}
+        {% if ns.total_devices == 0 %}
+          {% set sec.blocks = [text_no_sensors] %}
+        {% else %}
+          {% if 'replace' in include_sections and cnt_rep > 0 %}
+            {% set rep_hdr = (text_disposable_header | trim) or '♻️ <b>NEEDS REPLACEMENT</b>' %}
+            {% set sec.blocks = sec.blocks + [rep_hdr ~ ' <b>(' ~ cnt_rep ~ ')</b>\n' ~ (rep_lines | join('\n'))] %}
+          {% endif %}
+          {% if 'shopping' in include_sections and shop_html != '' %}
+            {% set sec.blocks = sec.blocks + [shop_html] %}
+          {% endif %}
+          {% if 'charge' in include_sections and cnt_chg > 0 %}
+            {% set chg_hdr = (text_rechargeable_header | trim) or '🔌 <b>NEEDS RECHARGE</b>' %}
+            {% set sec.blocks = sec.blocks + [chg_hdr ~ ' <b>(' ~ cnt_chg ~ ')</b>\n' ~ (chg_lines | join('\n'))] %}
+          {% endif %}
+          {% if 'offline' in include_sections and cnt_off > 0 %}
+            {% set sec.blocks = sec.blocks + [(text_offline_header | trim) ~ ' <b>(' ~ cnt_off ~ ')</b>\n' ~ (ns.offline_all | join('\n'))] %}
+          {% endif %}
+          {% if 'stale' in include_sections and cnt_stl > 0 %}
+            {% set sec.blocks = sec.blocks + ['⏳ <b>STALE SENSORS (' ~ cnt_stl ~ ')</b>\n' ~ (stl_lines | join('\n'))] %}
+          {% endif %}
+          {% if 'warning' in include_sections and cnt_wrn > 0 %}
+            {% set sec.blocks = sec.blocks + ['🟡 <b>LOW SOON (' ~ cnt_wrn ~ ')</b>\n' ~ (wrn_lines | join('\n'))] %}
+          {% endif %}
+          {% if 'charging' in include_sections and cnt_act > 0 %}
+            {% set sec.blocks = sec.blocks + ['⚡ <b>CHARGING NOW (' ~ cnt_act ~ ')</b>\n' ~ (act_lines | join('\n'))] %}
+          {% endif %}
+          {% if 'healthy' in include_sections and cnt_ok > 0 %}
+            {% set sec.blocks = sec.blocks + ['🟢 <b>HEALTHY (' ~ cnt_ok ~ ')</b>\n' ~ (ok_lines | join('\n'))] %}
+          {% endif %}
+          {% if 'inventory' in include_sections and (ns_inv.lines | length > 0) %}
+            {% set sec.blocks = sec.blocks + [inv_block_html] %}
+          {% endif %}
+        {% endif %}
+        {% set unified_body_html = sec.blocks | reject('==', '') | join('\n\n') %}
 
-                        {{ restored_bold_message }}
-                      parse_mode: markdownv2
+        {% set s_rep = namespace(b=[hud_html]) %}
+        {% if cnt_rep > 0 %}
+          {% set s_rep.b = s_rep.b + [(text_disposable_header | trim) ~ '\n' ~ (rep_lines | join('\n'))] %}
+          {% if shop_html != '' %}{% set s_rep.b = s_rep.b + [shop_html] %}{% endif %}
+        {% else %}
+          {% set s_rep.b = s_rep.b + [text_disposable_ok ~ thr_disp ~ '%.'] %}
+        {% endif %}
+        {% if ns.offline_disp | length > 0 %}
+          {% set s_rep.b = s_rep.b + [(text_offline_header | trim) ~ '\n' ~ (ns.offline_disp | join('\n'))] %}
+        {% endif %}
 
-  # ----------------------------------------------------------------------
-  # 4. SEND REPORT 3: FULL LIST (OPTIONAL)
-  # ----------------------------------------------------------------------
-  - alias: Telegram - Define target Chat IDs for Full Report
+        {% set s_chg = namespace(b=[hud_html]) %}
+        {% if cnt_chg > 0 %}
+          {% set s_chg.b = s_chg.b + [(text_rechargeable_header | trim) ~ '\n' ~ (chg_lines | join('\n'))] %}
+        {% else %}
+          {% set s_chg.b = s_chg.b + [text_rechargeable_ok ~ thr_chg ~ '%.'] %}
+        {% endif %}
+        {% if ns.offline_chg | length > 0 %}
+          {% set s_chg.b = s_chg.b + [(text_offline_header | trim) ~ '\n' ~ (ns.offline_chg | join('\n'))] %}
+        {% endif %}
+
+        {% set total_hdr = text_grand_total | replace('%TOTAL%', ns.grand_qty | string) %}
+        {% set f_sec = namespace(b=[hud_html, total_hdr]) %}
+        {% if full_lines | length > 0 %}
+          {% set f_sec.b = f_sec.b + [full_lines | join('\n')] %}
+        {% elif cnt_off == 0 %}
+          {% set f_sec.b = f_sec.b + [text_no_sensors] %}
+        {% endif %}
+        {% if cnt_off > 0 %}
+          {% set f_sec.b = f_sec.b + [(text_offline_header | trim) ~ ' <b>(' ~ cnt_off ~ ')</b>\n' ~ (ns.offline_all | join('\n'))] %}
+        {% endif %}
+        {% set f_sec.b = f_sec.b + [inv_block_html] %}
+        {% set full_body_html = f_sec.b | reject('==', '') | join('\n\n') %}
+
+        {% set trig_match = (
+          ('replace' in trigger_on_states and cnt_rep > 0)
+          or ('charge' in trigger_on_states and cnt_chg > 0)
+          or ('offline' in trigger_on_states and cnt_off > 0)
+          or ('stale' in trigger_on_states and cnt_stl > 0)
+          or ('warning' in trigger_on_states and cnt_wrn > 0)
+          or ('healthy' in trigger_on_states and ns.total_devices > 0)
+        ) %}
+        {% set has_issues = (cnt_rep + cnt_chg + cnt_off + cnt_stl) > 0 %}
+        {% set main_t = (report_main_title | string | regex_replace('<[^>]+>', '') | trim) or '🔋 Home Battery Summary' %}
+        {% set unified_t = main_t ~ (' · ⚠️ Attention (' ~ (cnt_rep + cnt_chg + cnt_off + cnt_stl) ~ ')' if has_issues else ' · ✅ All Healthy') %}
+        {% set rep_t = ((title_short_replace_low | regex_replace('<[^>]+>', '')) ~ thr_disp ~ '%') if cnt_rep > 0
+           else (main_t ~ ' · 📡 Offline (' ~ (ns.offline_disp | length) ~ ')' if (ns.offline_disp | length > 0)
+           else (title_short_replace_ok | regex_replace('<[^>]+>', ''))) %}
+        {% set chg_t = ((title_short_charge_low | regex_replace('<[^>]+>', '')) ~ thr_chg ~ '%') if cnt_chg > 0
+           else (main_t ~ ' · 📡 Offline (' ~ (ns.offline_chg | length) ~ ')' if (ns.offline_chg | length > 0)
+           else (title_short_charge_ok | regex_replace('<[^>]+>', ''))) %}
+        {% set full_t = (title_full_report | string | regex_replace('<[^>]+>', '') | trim) or '📊 Full Home Battery Ranking' %}
+
+        {{ {
+          'should_send_short': trig_match,
+          'should_send_rep': (('replace' in trigger_on_states and cnt_rep > 0) or ('offline' in trigger_on_states and (ns.offline_disp | length > 0)) or ('healthy' in trigger_on_states and ns.total_devices > 0)),
+          'should_send_chg': (('charge' in trigger_on_states and cnt_chg > 0) or ('offline' in trigger_on_states and (ns.offline_chg | length > 0)) or ('healthy' in trigger_on_states and ns.total_devices > 0)),
+          'shopping_todo': ns_shop.todo,
+          'shopping_pcs': ns_shop.total_pcs,
+          'unified_title': unified_t,
+          'unified_html': unified_body_html,
+          'rep_title': rep_t,
+          'rep_html': s_rep.b | join('\n\n'),
+          'chg_title': chg_t,
+          'chg_html': s_chg.b | join('\n\n'),
+          'full_title': full_t,
+          'full_html': full_body_html
+        } }}        
+
+  - alias: Prepare Smart Chunking Pages & Inline Keyboards
     variables:
-      # EXTRACT ID and ADD HYPHEN FOR LONG IDs (GROUPS/CHANNELS)
-      target_chat_ids: >-
-        {% set selected_entities = telegram_notify_entities.entity_id | default([]) %}
-        {% set chat_id_strings = selected_entities | map('regex_replace', find='^.+_', replace='') | list %}
-        {% set ns = namespace(target_ids=[]) %}
-        {% for id_string in chat_id_strings %}
-          {% set cleaned_id = id_string | string | trim %}
-          {% if cleaned_id | length > 10 and not cleaned_id.startswith('-') %}
-            {% set id_with_hyphen = '-' ~ cleaned_id %}
-            {% set ns.target_ids = ns.target_ids + [id_with_hyphen] %}
+      has_todo_btn: "{{ (todo_entities | length > 0) and ((telemetry.shopping_todo | length) > 0) }}"
+      tg_kb: >-
+        {% if enable_interactive_buttons %}
+          {% set row1 = [['🔄 Refresh', '/batrep_ref:' ~ inst_tag], ['📊 Full List', '/batrep_ful:' ~ inst_tag]] %}
+          {% if has_todo_btn %}
+            {{ [row1, [['🛒 Add to Shopping List (' ~ telemetry.shopping_pcs ~ ' pcs)', '/batrep_tod:' ~ inst_tag]]] }}
           {% else %}
-            {% set ns.target_ids = ns.target_ids + [cleaned_id] %}
+            {{ [row1] }}
+          {% endif %}
+        {% else %}
+          {{ [] }}
+        {% endif %}        
+      vk_kb: >-
+        {% if enable_interactive_buttons %}
+          {% set row1 = [
+            {'action': {'type': 'callback', 'label': '🔄 Refresh', 'payload': {'cmd': 'batrep_ref', 'inst': inst_tag}}, 'color': 'secondary'},
+            {'action': {'type': 'callback', 'label': '📊 Full List', 'payload': {'cmd': 'batrep_ful', 'inst': inst_tag}}, 'color': 'primary'}
+          ] %}
+          {% if has_todo_btn %}
+            {% set row2 = [
+              {'action': {'type': 'callback', 'label': '🛒 Shopping List (' ~ telemetry.shopping_pcs ~ ' pcs)', 'payload': {'cmd': 'batrep_tod', 'inst': inst_tag}}, 'color': 'positive'}
+            ] %}
+            {{ {'inline': true, 'buttons': [row1, row2]} }}
+          {% else %}
+            {{ {'inline': true, 'buttons': [row1]} }}
+          {% endif %}
+        {% else %}
+          {{ {} }}
+        {% endif %}        
+      unified_pages: >-
+        {% set ns = namespace(pages=[], cur='', tags=0, prev_empty=false) %}
+        {% for ln in (telemetry.unified_html | string).split('\n') %}
+          {% if (ln | trim) == '' %}
+            {% if ns.cur != '' %}{% set ns.prev_empty = true %}{% endif %}
+          {% else %}
+            {% set is_cont = ln.startswith('   ') %}
+            {% set is_sec_hdr = ns.prev_empty and (not is_cont) and (not ln.startswith('▪ ')) and (not ln.startswith('• ')) %}
+            {% set ln_tags = (ln.split('<') | length - 1) - (ln.split('</') | length - 1) %}
+            {% set sep = '\n\n' if ns.prev_empty else '\n' %}
+            {% set cand = (ns.cur ~ sep ~ ln) if ns.cur != '' else ln %}
+            {% set lim_len = 3850 if is_cont else (2900 if is_sec_hdr else 3400) %}
+            {% set lim_tags = 62 if is_cont else (46 if is_sec_hdr else 54) %}
+            {% if ((cand | length > lim_len) or ((ns.tags + ln_tags) > lim_tags)) and ns.cur != '' %}
+              {% set ns.pages = ns.pages + [ns.cur] %}
+              {% set ns.cur = ln %}
+              {% set ns.tags = ln_tags %}
+            {% else %}
+              {% set ns.cur = cand %}
+              {% set ns.tags = ns.tags + ln_tags %}
+            {% endif %}
+            {% set ns.prev_empty = false %}
           {% endif %}
         {% endfor %}
-        {{ ns.target_ids }}
+        {% if ns.cur != '' %}{% set ns.pages = ns.pages + [ns.cur] %}{% endif %}
+        {{ ns.pages }}        
+      rep_pages: >-
+        {% set ns = namespace(pages=[], cur='', tags=0, prev_empty=false) %}
+        {% for ln in (telemetry.rep_html | string).split('\n') %}
+          {% if (ln | trim) == '' %}
+            {% if ns.cur != '' %}{% set ns.prev_empty = true %}{% endif %}
+          {% else %}
+            {% set is_cont = ln.startswith('   ') %}
+            {% set is_sec_hdr = ns.prev_empty and (not is_cont) and (not ln.startswith('▪ ')) and (not ln.startswith('• ')) %}
+            {% set ln_tags = (ln.split('<') | length - 1) - (ln.split('</') | length - 1) %}
+            {% set sep = '\n\n' if ns.prev_empty else '\n' %}
+            {% set cand = (ns.cur ~ sep ~ ln) if ns.cur != '' else ln %}
+            {% set lim_len = 3850 if is_cont else (2900 if is_sec_hdr else 3400) %}
+            {% set lim_tags = 62 if is_cont else (46 if is_sec_hdr else 54) %}
+            {% if ((cand | length > lim_len) or ((ns.tags + ln_tags) > lim_tags)) and ns.cur != '' %}
+              {% set ns.pages = ns.pages + [ns.cur] %}
+              {% set ns.cur = ln %}
+              {% set ns.tags = ln_tags %}
+            {% else %}
+              {% set ns.cur = cand %}
+              {% set ns.tags = ns.tags + ln_tags %}
+            {% endif %}
+            {% set ns.prev_empty = false %}
+          {% endif %}
+        {% endfor %}
+        {% if ns.cur != '' %}{% set ns.pages = ns.pages + [ns.cur] %}{% endif %}
+        {{ ns.pages }}        
+      chg_pages: >-
+        {% set ns = namespace(pages=[], cur='', tags=0, prev_empty=false) %}
+        {% for ln in (telemetry.chg_html | string).split('\n') %}
+          {% if (ln | trim) == '' %}
+            {% if ns.cur != '' %}{% set ns.prev_empty = true %}{% endif %}
+          {% else %}
+            {% set is_cont = ln.startswith('   ') %}
+            {% set is_sec_hdr = ns.prev_empty and (not is_cont) and (not ln.startswith('▪ ')) and (not ln.startswith('• ')) %}
+            {% set ln_tags = (ln.split('<') | length - 1) - (ln.split('</') | length - 1) %}
+            {% set sep = '\n\n' if ns.prev_empty else '\n' %}
+            {% set cand = (ns.cur ~ sep ~ ln) if ns.cur != '' else ln %}
+            {% set lim_len = 3850 if is_cont else (2900 if is_sec_hdr else 3400) %}
+            {% set lim_tags = 62 if is_cont else (46 if is_sec_hdr else 54) %}
+            {% if ((cand | length > lim_len) or ((ns.tags + ln_tags) > lim_tags)) and ns.cur != '' %}
+              {% set ns.pages = ns.pages + [ns.cur] %}
+              {% set ns.cur = ln %}
+              {% set ns.tags = ln_tags %}
+            {% else %}
+              {% set ns.cur = cand %}
+              {% set ns.tags = ns.tags + ln_tags %}
+            {% endif %}
+            {% set ns.prev_empty = false %}
+          {% endif %}
+        {% endfor %}
+        {% if ns.cur != '' %}{% set ns.pages = ns.pages + [ns.cur] %}{% endif %}
+        {{ ns.pages }}        
+      full_pages: >-
+        {% set ns = namespace(pages=[], cur='', tags=0, prev_empty=false) %}
+        {% for ln in (telemetry.full_html | string).split('\n') %}
+          {% if (ln | trim) == '' %}
+            {% if ns.cur != '' %}{% set ns.prev_empty = true %}{% endif %}
+          {% else %}
+            {% set is_cont = ln.startswith('   ') %}
+            {% set is_sec_hdr = ns.prev_empty and (not is_cont) and (not ln.startswith('▪ ')) and (not ln.startswith('• ')) %}
+            {% set ln_tags = (ln.split('<') | length - 1) - (ln.split('</') | length - 1) %}
+            {% set sep = '\n\n' if ns.prev_empty else '\n' %}
+            {% set cand = (ns.cur ~ sep ~ ln) if ns.cur != '' else ln %}
+            {% set lim_len = 3850 if is_cont else (2900 if is_sec_hdr else 3400) %}
+            {% set lim_tags = 62 if is_cont else (46 if is_sec_hdr else 54) %}
+            {% if ((cand | length > lim_len) or ((ns.tags + ln_tags) > lim_tags)) and ns.cur != '' %}
+              {% set ns.pages = ns.pages + [ns.cur] %}
+              {% set ns.cur = ln %}
+              {% set ns.tags = ln_tags %}
+            {% else %}
+              {% set ns.cur = cand %}
+              {% set ns.tags = ns.tags + ln_tags %}
+            {% endif %}
+            {% set ns.prev_empty = false %}
+          {% endif %}
+        {% endfor %}
+        {% if ns.cur != '' %}{% set ns.pages = ns.pages + [ns.cur] %}{% endif %}
+        {{ ns.pages }}        
 
-  - alias: Telegram - Send Full Report (Conditional)
+  - alias: Handle Interactive Callbacks & Deliver Reports
     choose:
+      # ------------------------------------------------------------------
+      # BRANCH A: "🛒 Add to Shopping List" Callback (Telegram / VK)
+      # ------------------------------------------------------------------
       - conditions:
           - condition: template
-            value_template: "{{ target_chat_ids | length > 0 and send_full_report }}"
+            value_template: "{{ is_callback and cb_action == 'todo' }}"
+        sequence:
+          - if: "{{ is_tg_cb }}"
+            then:
+              - action: telegram_bot.answer_callback_query
+                data:
+                  config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                  callback_query_id: "{{ trigger.event.data.id }}"
+                  message: "🛒 Syncing with shopping list..."
+                  show_alert: false
+                continue_on_error: true
+          - if: "{{ is_vk_cb }}"
+            then:
+              - action: vk_notify.answer_callback
+                target:
+                  entity_id: "{{ trigger.event.data.entity_id }}"
+                data:
+                  event_id: "{{ trigger.event.data.event_id }}"
+                  user_id: "{{ trigger.event.data.user_id }}"
+                  message: "🛒 Syncing with shopping list..."
+                continue_on_error: true
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ (todo_entities | length > 0) and (telemetry.shopping_todo | length > 0) }}"
+                sequence:
+                  - action: todo.get_items
+                    target:
+                      entity_id: "{{ todo_entities }}"
+                    data:
+                      status:
+                        - needs_action
+                    response_variable: todo_resp
+                    continue_on_error: true
+                  - variables:
+                      todo_plan: >-
+                        {% set resp = todo_resp if (todo_resp is defined and todo_resp is mapping) else {} %}
+                        {% set multi = (todo_entities | length) > 1 %}
+                        {% set ns = namespace(calls=[], unique_added=[], blocks=[]) %}
+                        {% for t_eid in todo_entities %}
+                          {% set existing = resp.get(t_eid, {}).get('items', []) if (resp.get(t_eid) is mapping) else [] %}
+                          {% set raw_ex = (existing | map(attribute='summary') | join(' ') | lower) %}
+                          {% set norm_ex = ' ' ~ (raw_ex | regex_replace('(^|\\s)\\d+\\s*[xх×]\\s*', ' ') | regex_replace('[^a-zа-яё0-9-]+', ' ')) ~ ' ' %}
+                          {% set ns_list = namespace(added=[]) %}
+                          {% for entry in telemetry.shopping_todo %}
+                            {% set norm_t = ' ' ~ (entry.type | lower | regex_replace('[^a-zа-яё0-9-]+', ' ') | trim) ~ ' ' %}
+                            {% if norm_t != '  ' and (norm_t not in norm_ex) %}
+                              {% set ns.calls = ns.calls + [{'entity_id': t_eid, 'item': entry.summary}] %}
+                              {% set esc_sum = (entry.summary | string) | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                              {% set ns_list.added = ns_list.added + [esc_sum] %}
+                              {% if esc_sum not in ns.unique_added %}
+                                {% set ns.unique_added = ns.unique_added + [esc_sum] %}
+                              {% endif %}
+                            {% endif %}
+                          {% endfor %}
+                          {% if multi and (ns_list.added | length > 0) %}
+                            {% set l_name = ((entity_name(t_eid, fallback=True) or t_eid) | string) | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                            {% set ns.blocks = ns.blocks + ['📋 <b>' ~ l_name ~ ':</b>\n' ~ (ns_list.added | join('\n'))] %}
+                          {% endif %}
+                        {% endfor %}
+                        {% if ns.calls | length == 0 %}
+                          {% set msg = 'ℹ️ All required battery types are already on your active shopping list.' %}
+                        {% elif multi %}
+                          {% set msg = '✅ <b>Added to shopping lists:</b>\n\n' ~ (ns.blocks | join('\n\n')) %}
+                        {% else %}
+                          {% set msg = '✅ <b>Added to shopping list (' ~ (ns.unique_added | length) ~ '):</b>\n' ~ (ns.unique_added | join('\n')) %}
+                        {% endif %}
+                        {{ {'calls': ns.calls, 'msg': msg} }}                        
+                  - repeat:
+                      for_each: "{{ todo_plan.calls }}"
+                      sequence:
+                        - action: todo.add_item
+                          target:
+                            entity_id: "{{ repeat.item.entity_id }}"
+                          data:
+                            item: "{{ repeat.item.item }}"
+                          continue_on_error: true
+                  - if: "{{ is_tg_cb }}"
+                    then:
+                      - if: "{{ cb_is_topic }}"
+                        then:
+                          - action: telegram_bot.send_message
+                            data:
+                              config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                              chat_id: "{{ trigger.event.data.chat_id }}"
+                              message_thread_id: "{{ cb_thread_id }}"
+                              message: "{{ todo_plan.msg }}"
+                              parse_mode: html
+                            continue_on_error: true
+                        else:
+                          - action: telegram_bot.send_message
+                            data:
+                              config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                              chat_id: "{{ trigger.event.data.chat_id }}"
+                              message: "{{ todo_plan.msg }}"
+                              parse_mode: html
+                            continue_on_error: true
+                  - if: "{{ is_vk_cb }}"
+                    then:
+                      - action: vk_notify.send_message
+                        target:
+                          entity_id: "{{ trigger.event.data.entity_id }}"
+                        data:
+                          message: "{{ todo_plan.msg | replace('&lt;', '‹') | replace('&gt;', '›') | replace('&amp;', '&') }}"
+                          parse_mode: html
+                          disable_mentions: true
+                        continue_on_error: true
+            default:
+              - variables:
+                  todo_empty_msg: >-
+                    {{ 'ℹ️ There are currently no depleted batteries to buy.'
+                       if (todo_entities | length > 0)
+                       else 'ℹ️ No shopping list (todo.*) is configured in the automation settings.' }}                    
+              - if: "{{ is_tg_cb }}"
+                then:
+                  - if: "{{ cb_is_topic }}"
+                    then:
+                      - action: telegram_bot.send_message
+                        data:
+                          config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                          chat_id: "{{ trigger.event.data.chat_id }}"
+                          message_thread_id: "{{ cb_thread_id }}"
+                          message: "{{ todo_empty_msg }}"
+                          parse_mode: html
+                        continue_on_error: true
+                    else:
+                      - action: telegram_bot.send_message
+                        data:
+                          config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                          chat_id: "{{ trigger.event.data.chat_id }}"
+                          message: "{{ todo_empty_msg }}"
+                          parse_mode: html
+                        continue_on_error: true
+              - if: "{{ is_vk_cb }}"
+                then:
+                  - action: vk_notify.send_message
+                    target:
+                      entity_id: "{{ trigger.event.data.entity_id }}"
+                    data:
+                      message: "{{ todo_empty_msg }}"
+                      parse_mode: html
+                      disable_mentions: true
+                    continue_on_error: true
+      # ------------------------------------------------------------------
+      # BRANCH B: "🔄 Refresh" & "📊 Full List" Callbacks
+      # ------------------------------------------------------------------
+      - conditions:
           - condition: template
-            value_template: >
-              {% set selected_days = full_report_days %}
-              {% if selected_days | length > 0 %}
-                {{ now().strftime('%a') in selected_days }}
-              {% else %}
-                {{ true }}
-              {% endif %}
+            value_template: "{{ is_callback and cb_action in ['refresh', 'full'] }}"
         sequence:
           - variables:
-              # Title for the Full report (with full escaping)
-              full_report_title: "🔋 *Full Battery+ Report (Sorted by Level):*"
-              # Add battery type summary to the message
-              full_report_message: "{{ full_report_title ~ '\n\n' ~ full_report_body_list ~ '\n\n' ~ battery_types_summary }}"
+              cb_pages: "{{ full_pages if cb_action == 'full' else unified_pages }}"
+              cb_title: "{{ telemetry.full_title if cb_action == 'full' else telemetry.unified_title }}"
+              cb_toast: "{{ '📊 Building full list...' if cb_action == 'full' else '🔄 Refreshing summary...' }}"
+          - if: "{{ is_tg_cb }}"
+            then:
+              - action: telegram_bot.answer_callback_query
+                data:
+                  config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                  callback_query_id: "{{ trigger.event.data.id }}"
+                  message: "{{ cb_toast }}"
+                  show_alert: false
+                continue_on_error: true
+              - repeat:
+                  for_each: "{{ cb_pages }}"
+                  sequence:
+                    - variables:
+                        pg_hdr: >-
+                          {% set esc_t = cb_title | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                          {% set sfx = (' (' ~ repeat.index ~ '/' ~ (cb_pages | length) ~ ')') if (cb_pages | length > 1) else '' %}
+                          <b>{{ esc_t ~ sfx }}</b>                          
+                    - if: "{{ repeat.last and (tg_kb | length > 0) }}"
+                      then:
+                        - if: "{{ cb_is_topic }}"
+                          then:
+                            - action: telegram_bot.send_message
+                              data:
+                                config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                                chat_id: "{{ trigger.event.data.chat_id }}"
+                                message_thread_id: "{{ cb_thread_id }}"
+                                message: "{{ pg_hdr ~ '\n\n' ~ repeat.item }}"
+                                parse_mode: html
+                                inline_keyboard: "{{ tg_kb }}"
+                              continue_on_error: true
+                          else:
+                            - action: telegram_bot.send_message
+                              data:
+                                config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                                chat_id: "{{ trigger.event.data.chat_id }}"
+                                message: "{{ pg_hdr ~ '\n\n' ~ repeat.item }}"
+                                parse_mode: html
+                                inline_keyboard: "{{ tg_kb }}"
+                              continue_on_error: true
+                      else:
+                        - if: "{{ cb_is_topic }}"
+                          then:
+                            - action: telegram_bot.send_message
+                              data:
+                                config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                                chat_id: "{{ trigger.event.data.chat_id }}"
+                                message_thread_id: "{{ cb_thread_id }}"
+                                message: "{{ pg_hdr ~ '\n\n' ~ repeat.item }}"
+                                parse_mode: html
+                              continue_on_error: true
+                          else:
+                            - action: telegram_bot.send_message
+                              data:
+                                config_entry_id: "{{ trigger.event.data.bot.config_entry_id }}"
+                                chat_id: "{{ trigger.event.data.chat_id }}"
+                                message: "{{ pg_hdr ~ '\n\n' ~ repeat.item }}"
+                                parse_mode: html
+                              continue_on_error: true
+          - if: "{{ is_vk_cb }}"
+            then:
+              - action: vk_notify.answer_callback
+                target:
+                  entity_id: "{{ trigger.event.data.entity_id }}"
+                data:
+                  event_id: "{{ trigger.event.data.event_id }}"
+                  user_id: "{{ trigger.event.data.user_id }}"
+                  message: "{{ cb_toast }}"
+                continue_on_error: true
+              - repeat:
+                  for_each: "{{ cb_pages }}"
+                  sequence:
+                    - variables:
+                        vk_t: "{{ (cb_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (cb_pages | length) ~ ')') if (cb_pages | length > 1) else '') }}"
+                        vk_m: "{{ repeat.item | replace('&lt;', '‹') | replace('&gt;', '›') | replace('&amp;', '&') }}"
+                    - if: "{{ repeat.last and (vk_kb | length > 0) }}"
+                      then:
+                        - action: vk_notify.send_message
+                          target:
+                            entity_id: "{{ trigger.event.data.entity_id }}"
+                          data:
+                            title: "{{ vk_t }}"
+                            message: "{{ vk_m }}"
+                            parse_mode: html
+                            disable_mentions: true
+                            inline_keyboard: true
+                            auto_answer_callback: false
+                            keyboard: "{{ vk_kb }}"
+                          continue_on_error: true
+                      else:
+                        - action: vk_notify.send_message
+                          target:
+                            entity_id: "{{ trigger.event.data.entity_id }}"
+                          data:
+                            title: "{{ vk_t }}"
+                            message: "{{ vk_m }}"
+                            parse_mode: html
+                            disable_mentions: true
+                          continue_on_error: true
+      # ------------------------------------------------------------------
+      # BRANCH C: Scheduled & Manual Multi-Channel Delivery
+      # ------------------------------------------------------------------
+      - conditions:
+          - condition: template
+            value_template: "{{ not is_callback }}"
+        sequence:
+          # C.1 Short Report — Unified Smart Card
+          - if: >-
+              {{ report_layout != 'split'
+                 and (is_manual or (trigger_days | length == 0) or (now().strftime('%a') in trigger_days))
+                 and (is_manual or telemetry.should_send_short) }}              
+            then:
+              - parallel:
+                  - if: "{{ mobile_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ mobile_targets }}"
+                          sequence:
+                            - variables:
+                                mob_slug: "{{ ((device_attr(repeat.item, 'name') or device_attr(repeat.item, 'name_by_user') or '') | string | slugify) }}"
+                                mob_plain: >-
+                                  {% set p = telemetry.unified_html
+                                     | regex_replace('<[^>]+>', '')
+                                     | replace('&lt;', '<')
+                                     | replace('&gt;', '>')
+                                     | replace('&amp;', '&')
+                                     | trim %}
+                                  {{ (p[:1490] ~ '\n…') if (p | length > 1500) else p }}                                  
+                            - if: "{{ mob_slug != '' }}"
+                              then:
+                                - action: "notify.mobile_app_{{ mob_slug }}"
+                                  data:
+                                    title: "{{ telemetry.unified_title }}"
+                                    message: "{{ mob_plain }}"
+                                    data:
+                                      tag: battery_report_summary
+                                  continue_on_error: true
+                  - if: "{{ tg_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ unified_pages }}"
+                          sequence:
+                            - variables:
+                                tg_hdr: >-
+                                  {% set esc_t = telemetry.unified_title | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                                  {% set sfx = (' (' ~ repeat.index ~ '/' ~ (unified_pages | length) ~ ')') if (unified_pages | length > 1) else '' %}
+                                  <b>{{ esc_t ~ sfx }}</b>                                  
+                            - if: "{{ repeat.last and (tg_kb | length > 0) }}"
+                              then:
+                                - action: telegram_bot.send_message
+                                  data:
+                                    entity_id: "{{ tg_targets }}"
+                                    message: "{{ tg_hdr ~ '\n\n' ~ repeat.item }}"
+                                    parse_mode: html
+                                    inline_keyboard: "{{ tg_kb }}"
+                                  continue_on_error: true
+                              else:
+                                - action: telegram_bot.send_message
+                                  data:
+                                    entity_id: "{{ tg_targets }}"
+                                    message: "{{ tg_hdr ~ '\n\n' ~ repeat.item }}"
+                                    parse_mode: html
+                                  continue_on_error: true
+                  - if: "{{ vk_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ unified_pages }}"
+                          sequence:
+                            - variables:
+                                vk_u_t: "{{ (telemetry.unified_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (unified_pages | length) ~ ')') if (unified_pages | length > 1) else '') }}"
+                                vk_u_m: "{{ repeat.item | replace('&lt;', '‹') | replace('&gt;', '›') | replace('&amp;', '&') }}"
+                            - if: "{{ repeat.last and (vk_kb | length > 0) }}"
+                              then:
+                                - action: vk_notify.send_message
+                                  target:
+                                    entity_id: "{{ vk_targets }}"
+                                  data:
+                                    title: "{{ vk_u_t }}"
+                                    message: "{{ vk_u_m }}"
+                                    parse_mode: html
+                                    disable_mentions: true
+                                    inline_keyboard: true
+                                    auto_answer_callback: false
+                                    keyboard: "{{ vk_kb }}"
+                                  continue_on_error: true
+                              else:
+                                - action: vk_notify.send_message
+                                  target:
+                                    entity_id: "{{ vk_targets }}"
+                                  data:
+                                    title: "{{ vk_u_t }}"
+                                    message: "{{ vk_u_m }}"
+                                    parse_mode: html
+                                    disable_mentions: true
+                                  continue_on_error: true
+                  - if: "{{ max_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ unified_pages }}"
+                          sequence:
+                            - action: max_notify.send_message
+                              target:
+                                entity_id: "{{ max_targets }}"
+                              data:
+                                title: "{{ (telemetry.unified_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (unified_pages | length) ~ ')') if (unified_pages | length > 1) else '') }}"
+                                message: "{{ repeat.item }}"
+                                format: html
+                              continue_on_error: true
 
-          - service: telegram_bot.send_message
-            data:
-              chat_id: "{{ target_chat_ids }}"
-              message: |
-                {% set report_body = full_report_message %}
-                {# Full escaping of MarkdownV2 special characters. Restore asterisks for the header. #}
-                {% set escaped_body = report_body | replace('~', '\~') | replace('`', '\`') | replace('>', '\>') | replace('#', '\#') | replace('+', '\+') | replace('-', '\-') | replace('=', '\=') | replace('|', '\|') | replace('{', '\{') | replace('}', '\}') | replace('.', '\.') | replace('!', '\!') | replace('*', '\*') | replace('_', '\_') | replace('[', '\[') | replace(']', '\]') | replace('(', '\(') | replace(')', '\)') | replace('%', '\%') | replace('&', '\&') %}
+          # C.2 Short Report — Split Mode (Replacement & Recharge)
+          - if: >-
+              {{ report_layout == 'split'
+                 and (is_manual or (trigger_days | length == 0) or (now().strftime('%a') in trigger_days)) }}              
+            then:
+              - if: "{{ is_manual or telemetry.should_send_rep }}"
+                then:
+                  - parallel:
+                      - if: "{{ mobile_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ mobile_targets }}"
+                              sequence:
+                                - variables:
+                                    mob_s1: "{{ ((device_attr(repeat.item, 'name') or device_attr(repeat.item, 'name_by_user') or '') | string | slugify) }}"
+                                    mob_p1: >-
+                                      {% set p = telemetry.rep_html | regex_replace('<[^>]+>', '') | replace('&lt;', '<') | replace('&gt;', '>') | replace('&amp;', '&') | trim %}
+                                      {{ (p[:1490] ~ '\n…') if (p | length > 1500) else p }}                                      
+                                - if: "{{ mob_s1 != '' }}"
+                                  then:
+                                    - action: "notify.mobile_app_{{ mob_s1 }}"
+                                      data:
+                                        title: "{{ telemetry.rep_title }}"
+                                        message: "{{ mob_p1 }}"
+                                        data:
+                                          tag: battery_report_replace
+                                      continue_on_error: true
+                      - if: "{{ tg_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ rep_pages }}"
+                              sequence:
+                                - variables:
+                                    rep_tg_h: >-
+                                      {% set esc_t = telemetry.rep_title | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                                      {% set sfx = (' (' ~ repeat.index ~ '/' ~ (rep_pages | length) ~ ')') if (rep_pages | length > 1) else '' %}
+                                      <b>{{ esc_t ~ sfx }}</b>                                      
+                                - if: "{{ repeat.last and (tg_kb | length > 0) }}"
+                                  then:
+                                    - action: telegram_bot.send_message
+                                      data:
+                                        entity_id: "{{ tg_targets }}"
+                                        message: "{{ rep_tg_h ~ '\n\n' ~ repeat.item }}"
+                                        parse_mode: html
+                                        inline_keyboard: "{{ tg_kb }}"
+                                      continue_on_error: true
+                                  else:
+                                    - action: telegram_bot.send_message
+                                      data:
+                                        entity_id: "{{ tg_targets }}"
+                                        message: "{{ rep_tg_h ~ '\n\n' ~ repeat.item }}"
+                                        parse_mode: html
+                                      continue_on_error: true
+                      - if: "{{ vk_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ rep_pages }}"
+                              sequence:
+                                - variables:
+                                    vk_r_t: "{{ (telemetry.rep_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (rep_pages | length) ~ ')') if (rep_pages | length > 1) else '') }}"
+                                    vk_r_m: "{{ repeat.item | replace('&lt;', '‹') | replace('&gt;', '›') | replace('&amp;', '&') }}"
+                                - if: "{{ repeat.last and (vk_kb | length > 0) }}"
+                                  then:
+                                    - action: vk_notify.send_message
+                                      target:
+                                        entity_id: "{{ vk_targets }}"
+                                      data:
+                                        title: "{{ vk_r_t }}"
+                                        message: "{{ vk_r_m }}"
+                                        parse_mode: html
+                                        disable_mentions: true
+                                        inline_keyboard: true
+                                        auto_answer_callback: false
+                                        keyboard: "{{ vk_kb }}"
+                                      continue_on_error: true
+                                  else:
+                                    - action: vk_notify.send_message
+                                      target:
+                                        entity_id: "{{ vk_targets }}"
+                                      data:
+                                        title: "{{ vk_r_t }}"
+                                        message: "{{ vk_r_m }}"
+                                        parse_mode: html
+                                        disable_mentions: true
+                                      continue_on_error: true
+                      - if: "{{ max_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ rep_pages }}"
+                              sequence:
+                                - action: max_notify.send_message
+                                  target:
+                                    entity_id: "{{ max_targets }}"
+                                  data:
+                                    title: "{{ (telemetry.rep_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (rep_pages | length) ~ ')') if (rep_pages | length > 1) else '') }}"
+                                    message: "{{ repeat.item }}"
+                                    format: html
+                                  continue_on_error: true
+              - if: "{{ is_manual or telemetry.should_send_chg }}"
+                then:
+                  - parallel:
+                      - if: "{{ mobile_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ mobile_targets }}"
+                              sequence:
+                                - variables:
+                                    mob_s2: "{{ ((device_attr(repeat.item, 'name') or device_attr(repeat.item, 'name_by_user') or '') | string | slugify) }}"
+                                    mob_p2: >-
+                                      {% set p = telemetry.chg_html | regex_replace('<[^>]+>', '') | replace('&lt;', '<') | replace('&gt;', '>') | replace('&amp;', '&') | trim %}
+                                      {{ (p[:1490] ~ '\n…') if (p | length > 1500) else p }}                                      
+                                - if: "{{ mob_s2 != '' }}"
+                                  then:
+                                    - action: "notify.mobile_app_{{ mob_s2 }}"
+                                      data:
+                                        title: "{{ telemetry.chg_title }}"
+                                        message: "{{ mob_p2 }}"
+                                        data:
+                                          tag: battery_report_charge
+                                      continue_on_error: true
+                      - if: "{{ tg_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ chg_pages }}"
+                              sequence:
+                                - variables:
+                                    chg_tg_h: >-
+                                      {% set esc_t = telemetry.chg_title | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                                      {% set sfx = (' (' ~ repeat.index ~ '/' ~ (chg_pages | length) ~ ')') if (chg_pages | length > 1) else '' %}
+                                      <b>{{ esc_t ~ sfx }}</b>                                      
+                                - if: "{{ repeat.last and (tg_kb | length > 0) }}"
+                                  then:
+                                    - action: telegram_bot.send_message
+                                      data:
+                                        entity_id: "{{ tg_targets }}"
+                                        message: "{{ chg_tg_h ~ '\n\n' ~ repeat.item }}"
+                                        parse_mode: html
+                                        inline_keyboard: "{{ tg_kb }}"
+                                      continue_on_error: true
+                                  else:
+                                    - action: telegram_bot.send_message
+                                      data:
+                                        entity_id: "{{ tg_targets }}"
+                                        message: "{{ chg_tg_h ~ '\n\n' ~ repeat.item }}"
+                                        parse_mode: html
+                                      continue_on_error: true
+                      - if: "{{ vk_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ chg_pages }}"
+                              sequence:
+                                - variables:
+                                    vk_c_t: "{{ (telemetry.chg_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (chg_pages | length) ~ ')') if (chg_pages | length > 1) else '') }}"
+                                    vk_c_m: "{{ repeat.item | replace('&lt;', '‹') | replace('&gt;', '›') | replace('&amp;', '&') }}"
+                                - if: "{{ repeat.last and (vk_kb | length > 0) }}"
+                                  then:
+                                    - action: vk_notify.send_message
+                                      target:
+                                        entity_id: "{{ vk_targets }}"
+                                      data:
+                                        title: "{{ vk_c_t }}"
+                                        message: "{{ vk_c_m }}"
+                                        parse_mode: html
+                                        disable_mentions: true
+                                        inline_keyboard: true
+                                        auto_answer_callback: false
+                                        keyboard: "{{ vk_kb }}"
+                                      continue_on_error: true
+                                  else:
+                                    - action: vk_notify.send_message
+                                      target:
+                                        entity_id: "{{ vk_targets }}"
+                                      data:
+                                        title: "{{ vk_c_t }}"
+                                        message: "{{ vk_c_m }}"
+                                        parse_mode: html
+                                        disable_mentions: true
+                                      continue_on_error: true
+                      - if: "{{ max_targets | length > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ chg_pages }}"
+                              sequence:
+                                - action: max_notify.send_message
+                                  target:
+                                    entity_id: "{{ max_targets }}"
+                                  data:
+                                    title: "{{ (telemetry.chg_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (chg_pages | length) ~ ')') if (chg_pages | length > 1) else '') }}"
+                                    message: "{{ repeat.item }}"
+                                    format: html
+                                  continue_on_error: true
 
-                {# Restore asterisks for the header. Assume they are only used for bolding in the header (2 pcs). #}
-                {% set restored_bold_message = escaped_body | replace('\*', '*', 2) %}
-
-                {{ restored_bold_message }}
-              parse_mode: markdownv2
-
-mode: single
+          # C.3 Scheduled Optional Full Report
+          - if: >-
+              {{ send_full_report
+                 and (is_manual or (full_report_days | length == 0) or (now().strftime('%a') in full_report_days)) }}              
+            then:
+              - parallel:
+                  - if: "{{ tg_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ full_pages }}"
+                          sequence:
+                            - variables:
+                                f_tg_hdr: >-
+                                  {% set esc_ft = telemetry.full_title | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;') %}
+                                  {% set sfx = (' (' ~ repeat.index ~ '/' ~ (full_pages | length) ~ ')') if (full_pages | length > 1) else '' %}
+                                  <b>{{ esc_ft ~ sfx }}</b>                                  
+                            - if: "{{ repeat.last and (tg_kb | length > 0) }}"
+                              then:
+                                - action: telegram_bot.send_message
+                                  data:
+                                    entity_id: "{{ tg_targets }}"
+                                    message: "{{ f_tg_hdr ~ '\n\n' ~ repeat.item }}"
+                                    parse_mode: html
+                                    inline_keyboard: "{{ tg_kb }}"
+                                  continue_on_error: true
+                              else:
+                                - action: telegram_bot.send_message
+                                  data:
+                                    entity_id: "{{ tg_targets }}"
+                                    message: "{{ f_tg_hdr ~ '\n\n' ~ repeat.item }}"
+                                    parse_mode: html
+                                  continue_on_error: true
+                  - if: "{{ vk_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ full_pages }}"
+                          sequence:
+                            - variables:
+                                vk_f_t: "{{ (telemetry.full_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (full_pages | length) ~ ')') if (full_pages | length > 1) else '') }}"
+                                vk_f_m: "{{ repeat.item | replace('&lt;', '‹') | replace('&gt;', '›') | replace('&amp;', '&') }}"
+                            - if: "{{ repeat.last and (vk_kb | length > 0) }}"
+                              then:
+                                - action: vk_notify.send_message
+                                  target:
+                                    entity_id: "{{ vk_targets }}"
+                                  data:
+                                    title: "{{ vk_f_t }}"
+                                    message: "{{ vk_f_m }}"
+                                    parse_mode: html
+                                    disable_mentions: true
+                                    inline_keyboard: true
+                                    auto_answer_callback: false
+                                    keyboard: "{{ vk_kb }}"
+                                  continue_on_error: true
+                              else:
+                                - action: vk_notify.send_message
+                                  target:
+                                    entity_id: "{{ vk_targets }}"
+                                  data:
+                                    title: "{{ vk_f_t }}"
+                                    message: "{{ vk_f_m }}"
+                                    parse_mode: html
+                                    disable_mentions: true
+                                  continue_on_error: true
+                  - if: "{{ max_targets | length > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ full_pages }}"
+                          sequence:
+                            - action: max_notify.send_message
+                              target:
+                                entity_id: "{{ max_targets }}"
+                              data:
+                                title: "{{ (telemetry.full_title | replace('<', '‹') | replace('>', '›')) ~ ((' (' ~ repeat.index ~ '/' ~ (full_pages | length) ~ ')') if (full_pages | length > 1) else '') }}"
+                                message: "{{ repeat.item }}"
+                                format: html
+                              continue_on_error: true

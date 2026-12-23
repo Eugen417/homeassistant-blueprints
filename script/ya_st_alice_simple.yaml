@@ -1,17 +1,18 @@
-# id: homeassistant_script_alisa_umnyi_rupor_v4.8
+# id: homeassistant_script_alisa_umnyi_rupor_v4.9
 blueprint:
   name: "Алиса: Умный рупор Multi TTS+Play Media"
   author: Eugen417
   description: >
-    v4.8 Скрипт уведомлений и голосовых диалогов для Яндекс Станций.
+    v4.9 Скрипт уведомлений и голосовых диалогов для Яндекс Станций.
     Мульти-выбор колонок с сохранением индивидуальной громкости, пропуск
-    недоступных устройств, режим диалога (ожидание ответа без слова «Алиса»),
-    умные стратегии громкости (защита музыки и ночного режима), запуск чистых
-    звуковых эффектов без текста, полная база звуков и SSML-эффектов.
+    недоступных устройств, режим диалога с живым ожиданием ответа (alice_state)
+    и защитой от сброса изменённой пользователем громкости, умные стратегии
+    громкости (защита музыки и ночного режима), учёт пауз sil<[мс]> и длительности
+    аудиоэффектов, запуск чистых звуков без текста, полная база звуков и SSML-эффектов.
 
     > ⚠️ **ВНИМАНИЕ:** Если в старых автоматизациях (до v4.7) был настроен Шёпот, удалите из них строку `is_whisper: false` и выберите «Шёпот» в поле «Эффект».
 
-    **Использование:** Сохраните этот чертёж как скрипт, затем в любой автоматизации в блоке «Тогда» выберите «Выполнить действие» → ваш скрипт «Алиса: Умный рупор» и настройте параметры в визуальной форме!
+    **Использование:** Сохраните этот чертёж как скрипт, затем в любой автоматизации в блоке «Тогда» выберите «Выполнить действие» → ваш скрипт «Алиса: Умный рупор» и настройте параметры в визуальной форме!    
   domain: script
   source_url: https://raw.githubusercontent.com/Eugen417/homeassistant-blueprints/main/script/ya_st_alice_simple.yaml
   homeassistant:
@@ -36,7 +37,7 @@ fields:
     name: Режим работы
     description: >-
       Выберите, что должна сделать колонка: произнести текст, задать вопрос с
-      ожиданием ответа или выполнить команду.
+      ожиданием ответа или выполнить команду.      
     default: play_media
     selector:
       select:
@@ -57,7 +58,7 @@ fields:
       Текст для озвучивания, вопроса или команды (можно оставить пустым, если выбран только «Звук перед фразой»).
       Поддерживаются SSML-теги внутри текста.
       Пример: <speaker effect="megaphone">Ехал Грека через реку <speaker effect="-">видит Грека в реке рак.
-      Для добавления задержки используйте тег sil<[600]> (время указывается в миллисекундах).
+      Для добавления задержки используйте тег sil<[600]> или sil <[600]> (время в миллисекундах автоматически учитывается в таймере скрипта).      
     default: ""
     selector:
       text:
@@ -76,7 +77,7 @@ fields:
     name: Стратегия громкости
     description: >-
       Как применять громкость перед произношением (помогает избежать скачков
-      звука при прослушивании музыки).
+      звука при прослушивании музыки).      
     default: smart
     selector:
       select:
@@ -91,7 +92,9 @@ fields:
             value: ignore
   restore_volume_level:
     name: Громкость возврата
-    description: Громкость после прочтения (0 - умно вернуть ту, что была у КАЖДОЙ затронутой колонки)
+    description: >-
+      Громкость после прочтения для затронутых колонок (0 - умно вернуть исходную громкость каждой затронутой колонки,
+      не сбрасывая громкость защищённой музыки и ручные изменения во время диалога)      
     default: 0
     selector:
       number:
@@ -103,7 +106,7 @@ fields:
     name: Дополнительная пауза (сек)
     description: >-
       Дополнительное время ожидания перед возвратом громкости и следующим
-      сообщением в очереди (для режима «Диалог» автоматически добавляется ещё +6 сек)
+      сообщением в очереди (для режима «Диалог» автоматически добавляется ещё +6 сек)      
     default: 5
     selector:
       number:
@@ -488,22 +491,30 @@ fields:
 sequence:
   - variables:
       raw_stations: >-
-        {% if target_station is defined %}
-          {% if target_station is string %}
-            {{ [target_station] }}
-          {% elif target_station is iterable %}
-            {{ target_station | list }}
-          {% else %}
+        {%- if target_station is defined -%}
+          {%- if target_station is string -%}
+            {{ [target_station | trim] if (target_station | trim) != '' else [] }}
+          {%- elif target_station is iterable -%}
+            {{ target_station | select('string') | map('trim') | reject('equalto', '') | unique | list }}
+          {%- else -%}
             {{ [] }}
-          {% endif %}
-        {% else %}
+          {%- endif -%}
+        {%- else -%}
           {{ [] }}
-        {% endif %}
+        {%- endif -%}        
       stations: >-
         {{ raw_stations
            | reject('is_state', 'unavailable')
            | reject('is_state', 'unknown')
-           | list }}
+           | list }}        
+      local_stations: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for s in stations -%}
+          {%- if state_attr(s, 'alice_state') is not none -%}
+            {%- set ns.items = ns.items + [s] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}        
       safe_vol: "{{ (volume_level if volume_level is defined and volume_level is not none else 0.5) | float(0.5) }}"
       safe_restore: "{{ (restore_volume_level if restore_volume_level is defined and restore_volume_level is not none else 0) | float(0) }}"
       safe_delay_extra: "{{ (extra_delay if extra_delay is defined and extra_delay is not none else 5) | int(5) }}"
@@ -513,73 +524,107 @@ sequence:
       safe_prefix: "{{ (prefix_sound if prefix_sound is defined and prefix_sound is not none else '') | string | trim }}"
       safe_voice: "{{ (voice if voice is defined and voice is not none else '') | string | trim }}"
       safe_effect: "{{ (effect if effect is defined and effect is not none else '') | string | trim }}"
-      clean_text_len: "{{ safe_msg | regex_replace('<[^>]+>', '') | trim | length }}"
+      sil_pause_ms: >-
+        {{ safe_msg
+           | regex_findall('sil\s*<\[\s*(\d+)\s*\]>', ignorecase=True)
+           | map('int')
+           | sum }}        
+      sil_pause_sec: "{{ (sil_pause_ms / 1000.0) | round(0, 'ceil') | int }}"
+      clean_text_len: >-
+        {{ safe_msg
+           | regex_replace('sil\s*<\[\s*\d+\s*\]>', ' ', ignorecase=True)
+           | regex_replace('<[^>]+>', ' ')
+           | regex_replace('\+', '')
+           | regex_replace('\s+', ' ')
+           | trim
+           | length }}        
+      prefix_sound_sec: >-
+        {%- set p = safe_prefix | lower -%}
+        {%- if p == '' -%}
+          {{ 0 }}
+        {%- elif p is search('nature-|drum-loop|tambourine|bagpipes|dialogs-upload/') -%}
+          {{ 7 }}
+        {%- elif p is search('siren|game-win|game-boot|game-loss|phone-[12]|old-phone|cuckoo-clock|chainsaw|explosion|construction|crowd|cheer|walking-dead|drums|gong|ship-horn|car-2|sword-3') -%}
+          {{ 4 }}
+        {%- else -%}
+          {{ 2 }}
+        {%- endif -%}        
+      base_speech_sec: >-
+        {{ [
+             ((clean_text_len | int) * 0.13) | round(0, 'ceil') | int
+             + (sil_pause_sec | int)
+             + (prefix_sound_sec | int)
+             + (6 if safe_method == 'dialog' else 0),
+             1
+           ] | max }}        
       original_volumes: |-
-        {% set ns = namespace(v={}) %}
-        {% for s in stations %}
-          {% set vol = state_attr(s, 'volume_level') | float(0.4) %}
-          {% set ns.v = dict(ns.v, **{s: vol}) %}
-        {% endfor %}
-        {{ dict(ns.v) }}
+        {%- set ns = namespace(v={}) -%}
+        {%- for s in stations -%}
+          {%- set vol = state_attr(s, 'volume_level') | float(0.4) -%}
+          {%- set ns.v = dict(ns.v, **{s: vol}) -%}
+        {%- endfor -%}
+        {{ dict(ns.v) }}        
       stations_to_change_vol: >-
-        {% set ns = namespace(change=[]) %}
-        {% if safe_vol > 0 and safe_vol_strategy != 'ignore' %}
-          {% for s in stations %}
-            {% set cur = original_volumes.get(s, 0.4) %}
-            {% set is_playing = is_state(s, 'playing') %}
-            {% set should_change = false %}
-            {% if safe_vol_strategy == 'force' %}
-              {% if (cur - safe_vol) | abs > 0.01 %}
-                {% set should_change = true %}
-              {% endif %}
-            {% elif safe_vol_strategy == 'smart' %}
-              {% if is_playing and cur > (safe_vol - 0.01) %}
-                {% set should_change = false %}
-              {% elif (cur - safe_vol) | abs > 0.01 %}
-                {% set should_change = true %}
-              {% endif %}
-            {% elif safe_vol_strategy == 'only_increase' %}
-              {% if cur < (safe_vol - 0.01) %}
-                {% set should_change = true %}
-              {% endif %}
-            {% endif %}
-            {% if should_change %}
-              {% set ns.change = ns.change + [s] %}
-            {% endif %}
-          {% endfor %}
-        {% endif %}
-        {{ ns.change }}
+        {%- set ns = namespace(change=[]) -%}
+        {%- if safe_method in ['play_media', 'dialog', 'tts', 'command_media']
+               and safe_vol > 0
+               and safe_vol_strategy != 'ignore' -%}
+          {%- for s in stations -%}
+            {%- set cur = original_volumes.get(s, 0.4) -%}
+            {%- set is_playing = is_state(s, 'playing') -%}
+            {%- set should_change = false -%}
+            {%- if safe_vol_strategy == 'force' -%}
+              {%- if (cur - safe_vol) | abs > 0.01 -%}
+                {%- set should_change = true -%}
+              {%- endif -%}
+            {%- elif safe_vol_strategy == 'smart' -%}
+              {%- if is_playing and cur > (safe_vol - 0.01) -%}
+                {%- set should_change = false -%}
+              {%- elif (cur - safe_vol) | abs > 0.01 -%}
+                {%- set should_change = true -%}
+              {%- endif -%}
+            {%- elif safe_vol_strategy == 'only_increase' -%}
+              {%- if cur < (safe_vol - 0.01) -%}
+                {%- set should_change = true -%}
+              {%- endif -%}
+            {%- endif -%}
+            {%- if should_change -%}
+              {%- set ns.change = ns.change + [s] -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+        {{ ns.change }}        
       stations_to_restore: >-
-        {% if safe_vol_strategy == 'ignore' %}
+        {%- if safe_vol_strategy == 'ignore' or safe_method not in ['play_media', 'dialog', 'tts'] -%}
           {{ [] }}
-        {% elif safe_restore > 0 %}
+        {%- elif safe_restore > 0 and safe_vol_strategy == 'force' -%}
           {{ stations }}
-        {% else %}
+        {%- else -%}
           {{ stations_to_change_vol }}
-        {% endif %}
+        {%- endif -%}        
       compiled_message: >-
-        {% set tags = [] %}
-        {% if safe_prefix != "" %}
-          {% set tags = tags + ['<speaker audio="' ~ safe_prefix ~ '">'] %}
-        {% endif %}
-        {% if safe_msg != "" %}
-          {% if safe_voice != "" %}
-            {% set tags = tags + ['<speaker voice="' ~ safe_voice ~ '">'] %}
-          {% endif %}
-          {% if safe_effect == 'whisper' %}
-            {% set tags = tags + ['<speaker is_whisper="true">'] %}
-          {% elif safe_effect != "" %}
-            {% set tags = tags + ['<speaker effect="' ~ safe_effect ~ '">'] %}
-          {% endif %}
-        {% endif %}
-        {{ (tags + ([safe_msg] if safe_msg != "" else [])) | join(' ') }}
+        {%- set tags = [] -%}
+        {%- if safe_prefix != "" -%}
+          {%- set tags = tags + ['<speaker audio="' ~ safe_prefix ~ '">'] -%}
+        {%- endif -%}
+        {%- if safe_msg != "" -%}
+          {%- if safe_voice != "" -%}
+            {%- set tags = tags + ['<speaker voice="' ~ safe_voice ~ '">'] -%}
+          {%- endif -%}
+          {%- if safe_effect == 'whisper' -%}
+            {%- set tags = tags + ['<speaker is_whisper="true">'] -%}
+          {%- elif safe_effect != "" -%}
+            {%- set tags = tags + ['<speaker effect="' ~ safe_effect ~ '">'] -%}
+          {%- endif -%}
+        {%- endif -%}
+        {{ (tags + ([safe_msg] if safe_msg != "" else [])) | join(' ') }}        
 
   - if:
       - condition: template
         value_template: >-
           {{ (stations | length == 0) or
              (safe_method in ['command', 'command_media'] and safe_msg == '') or
-             (safe_method not in ['command', 'command_media'] and compiled_message == '') }}
+             (safe_method not in ['command', 'command_media'] and compiled_message == '') }}          
     then:
       - stop: "Нет доступных колонок в сети или передано пустое сообщение"
 
@@ -587,7 +632,7 @@ sequence:
       - condition: template
         value_template: >-
           {{ safe_method in ['play_media', 'dialog', 'tts', 'command_media'] and
-             (stations_to_change_vol | length > 0) }}
+             (stations_to_change_vol | length > 0) }}          
     then:
       - action: media_player.volume_set
         target:
@@ -595,19 +640,20 @@ sequence:
         data:
           volume_level: "{{ safe_vol }}"
         continue_on_error: true
-      - delay: "00:00:00.5"
+      - delay:
+          milliseconds: 500
 
   - choose:
       - conditions:
           - condition: template
             value_template: "{{ safe_method == 'tts' }}"
         sequence:
-          - action: tts.yandex_station_say
+          - action: media_player.play_media
             target:
               entity_id: "{{ stations }}"
             data:
-              message: "{{ compiled_message }}"
-              cache: false
+              media_content_id: "{{ compiled_message }}"
+              media_content_type: tts
             continue_on_error: true
       - conditions:
           - condition: template
@@ -645,22 +691,45 @@ sequence:
         value_template: "{{ safe_method in ['play_media', 'dialog', 'tts'] }}"
     then:
       - delay:
-          seconds: >-
-            {{ (clean_text_len * 0.13) | round(0, 'ceil') | int
-               + (2 if safe_prefix != '' else 0)
-               + (6 if safe_method == 'dialog' else 0)
-               + safe_delay_extra }}
+          seconds: "{{ base_speech_sec }}"
+      - if:
+          - condition: template
+            value_template: "{{ (local_stations | length) > 0 }}"
+        then:
+          - wait_template: >-
+              {%- set ns = namespace(busy=false) -%}
+              {%- for s in local_stations -%}
+                {%- if states(s) not in ['unavailable', 'unknown']
+                       and state_attr(s, 'alice_state') not in [none, 'IDLE'] -%}
+                  {%- set ns.busy = true -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ not ns.busy }}              
+            timeout:
+              seconds: "{{ 25 if safe_method == 'dialog' else 15 }}"
+            continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ safe_delay_extra > 0 }}"
+        then:
+          - delay:
+              seconds: "{{ safe_delay_extra }}"
       - repeat:
           for_each: "{{ stations_to_restore }}"
           sequence:
             - variables:
                 target_rest_vol: >-
                   {{ safe_restore if safe_restore > 0 else
-                  original_volumes.get(repeat.item, 0.4) }}
+                  original_volumes.get(repeat.item, 0.4) }}                  
                 current_after_tts: "{{ state_attr(repeat.item, 'volume_level') | float(0.4) }}"
+                was_changed_by_script: "{{ repeat.item in stations_to_change_vol }}"
+                user_adjusted_vol: >-
+                  {{ was_changed_by_script and ((current_after_tts - safe_vol) | abs > 0.06) }}                  
             - if:
                 - condition: template
-                  value_template: "{{ (target_rest_vol - current_after_tts) | abs > 0.01 }}"
+                  value_template: >-
+                    {{ (safe_restore > 0 or not user_adjusted_vol)
+                       and ((target_rest_vol - current_after_tts) | abs > 0.01) }}                    
               then:
                 - action: media_player.volume_set
                   target:

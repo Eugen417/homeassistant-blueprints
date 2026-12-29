@@ -67,7 +67,6 @@ blueprint:
         time:
 
 mode: restart
-max_exceeded: silent
 
 variables:
   entity: !input tariff_entity

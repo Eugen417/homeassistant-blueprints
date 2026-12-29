@@ -1,79 +1,137 @@
 blueprint:
   name: IKEA Matter Controller to Light
   description: >
-    Универсальный блюпринт для управления светом через выключатели и "крутилки" IKEA Matter.
-    Автоматически рассчитывает шаг изменения яркости при прокрутке и позволяет назначать любые действия на обычные нажатия.
-    Включает защиту от ложных срабатываний при перезагрузках HA и Matter-сервера.
+    Универсальный блюпринт для управления светом через выключатели и «крутилки» IKEA Matter.
+    Автоматически рассчитывает шаг изменения яркости при прокрутке, защищён от случайного
+    включения при убавлении яркости и ложных срабатываний при перезагрузках HA / Matter.
   domain: automation
-  
-  source_url: https://raw.githubusercontent.com/Eugen417/homeassistant-blueprints/main/automation/devices/ha_ikea_matter_controller.yaml
+  author: Eugen417
+  homeassistant:
+    min_version: "2026.9.0"
   input:
-    target_light:
-      name: Светильник (Light)
-      description: Светильник, которым будет управлять эта крутилка.
-      selector:
-        entity:
-          domain: light
-    step_size:
-      name: Множитель шага яркости
-      description: На сколько умножать индекс события (1-8) при прокрутке.
-      default: 13
-      selector:
-        number:
-          min: 1
-          max: 50
-    button_main:
-      name: События основной кнопки
-      description: Укажите entity (event.*) для нажатий (например, event.button12s3).
-      selector:
-        entity:
-          domain: event
-    rotary_left:
-      name: События крутилки ВЛЕВО (Минус)
-      description: Укажите entity (event.*) для прокрутки влево (например, event.button12s2).
-      selector:
-        entity:
-          domain: event
-    rotary_right:
-      name: События крутилки ВПРАВО (Плюс)
-      description: Укажите entity (event.*) для прокрутки вправо (например, event.button12s1).
-      selector:
-        entity:
-          domain: event
-    on_single_press:
-      name: "Действие: 1 нажатие (multi_press_1)"
-      description: "Назначьте действие (например, Action -> Light: Toggle)"
-      default: []
-      selector:
-        action: {}
-    on_double_press:
-      name: "Действие: 2 нажатия (multi_press_2)"
-      description: "Назначьте действие (например, Action -> Light: Turn on -> Brightness 20%)"
-      default: []
-      selector:
-        action: {}
-    on_long_press:
-      name: "Действие: Удержание (long_press)"
-      description: "Назначьте действие (например, Action -> Light: Turn on -> Brightness 100%)"
-      default: []
-      selector:
-        action: {}
+    devices:
+      name: Устройства и события
+      icon: mdi:lightbulb-auto
+      input:
+        target_light:
+          name: Светильник (Light)
+          description: Светильник, которым будет управлять эта крутилка.
+          selector:
+            entity:
+              domain: light
+        button_main:
+          name: События основной кнопки
+          description: Укажите entity (event.*) для нажатий (например, event.button12s3).
+          selector:
+            entity:
+              domain: event
+        rotary_left:
+          name: События крутилки ВЛЕВО (Минус)
+          description: Укажите entity (event.*) для прокрутки влево (например, event.button12s2).
+          selector:
+            entity:
+              domain: event
+        rotary_right:
+          name: События крутилки ВПРАВО (Плюс)
+          description: Укажите entity (event.*) для прокрутки вправо (например, event.button12s1).
+          selector:
+            entity:
+              domain: event
+
+    button_actions:
+      name: Действия основной кнопки
+      icon: mdi:gesture-tap-button
+      input:
+        on_single_press:
+          name: "Действие: 1 нажатие (multi_press_1)"
+          description: "Назначьте действие (например, Action -> Light: Toggle)"
+          default: []
+          selector:
+            action: {}
+        on_double_press:
+          name: "Действие: 2 нажатия (multi_press_2)"
+          description: "Назначьте действие (например, Action -> Light: Turn on -> Brightness 20%)"
+          default: []
+          selector:
+            action: {}
+        on_long_press:
+          name: "Действие: Удержание (long_press)"
+          description: "Назначьте действие (например, Action -> Light: Turn on -> Brightness 100%)"
+          default: []
+          selector:
+            action: {}
+
+    rotary_settings:
+      name: Настройки прокрутки
+      icon: mdi:tune
+      collapsed: true
+      input:
+        step_size:
+          name: Множитель шага яркости
+          description: На сколько умножать индекс события (1–8) при прокрутке (шкала 1–255).
+          default: 13
+          selector:
+            number:
+              min: 1
+              max: 50
+              step: 1
+              mode: slider
+        min_brightness:
+          name: Минимальная яркость (1–255)
+          description: Нижний порог яркости при прокрутке влево, чтобы свет не гас полностью.
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 128
+              step: 1
+              mode: slider
+        transition:
+          name: Плавность перехода (сек)
+          description: Длительность плавного изменения яркости (0 — мгновенно).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 5
+              step: 0.1
+              unit_of_measurement: s
+              mode: slider
+        turn_on_by_rotary:
+          name: Включать свет прокруткой вправо
+          description: Если выключено, прокрутка работает только на уже включённом свете.
+          default: true
+          selector:
+            boolean: {}
 
 mode: queued
 max: 10
+max_exceeded: silent
 
-trigger:
-  - platform: state
+triggers:
+  - trigger: state
     entity_id:
       - !input button_main
       - !input rotary_left
       - !input rotary_right
     not_from:
-      - 'unavailable'
-      - 'unknown'
+      - "unavailable"
+      - "unknown"
     not_to:
-      - 'unavailable'
-      - 'unknown'
+      - "unavailable"
+      - "unknown"
+
+conditions:
+  # Срабатываем только при реальной смене timestamp события (не при обновлении атрибутов)
+  - condition: template
+    value_template: >-
+      {%- if trigger is defined and trigger is mapping
+            and trigger.get('from_state') is not none
+            and trigger.get('to_state') is not none -%}
+        {{ trigger.from_state.state != trigger.to_state.state }}
+      {%- else -%}
+        false
+      {%- endif -%}
 
 variables:
   light_entity: !input target_light
@@ -81,55 +139,76 @@ variables:
   btn_left_ent: !input rotary_left
   btn_right_ent: !input rotary_right
   step_size_var: !input step_size
+  min_brightness_var: !input min_brightness
+  transition_var: !input transition
+  turn_on_rotary: !input turn_on_by_rotary
 
-  # Получаем тип события и entity безопасно
-  event_type: "{{ trigger.to_state.attributes.event_type | default('') }}"
-  trigger_entity: "{{ trigger.entity_id }}"
+  # Защита при ручном запуске (Run Actions), когда trigger отсутствует
+  has_trigger: "{{ trigger is defined and trigger is mapping and trigger.get('to_state') is not none }}"
+  trigger_entity: "{{ trigger.get('entity_id', '') if has_trigger else '' }}"
+  event_type: "{{ (trigger.to_state.attributes.get('event_type') or '') if has_trigger else '' }}"
 
-  # Математика яркости
-  current_brightness: "{{ state_attr(light_entity, 'brightness') | int(0) }}"
-  press_count: "{{ event_type.split('_')[-1] | int(0) if 'multi_press_' in event_type else 0 }}"
-  step: "{{ press_count * step_size_var }}"
-  new_brightness_plus: "{{ [current_brightness + step, 255] | min }}"
-  new_brightness_minus: "{{ [current_brightness - step, 3] | max }}"
+  # Математика яркости (нативные типы для NativeEnvironment)
+  is_light_on: "{{ is_state(light_entity, 'on') }}"
+  current_brightness: "{{ state_attr(light_entity, 'brightness') | int(0) if is_light_on else 0 }}"
+  press_count: >-
+    {%- if event_type is string and event_type.startswith('multi_press_') -%}
+      {{ event_type.split('_')[-1] | int(0) }}
+    {%- else -%}
+      0
+    {%- endif -%}
+  step: "{{ press_count * (step_size_var | int(13)) }}"
+  min_raw: "{{ [min_brightness_var | int(3), 1] | max }}"
+  new_brightness_plus: "{{ [[current_brightness + step, min_raw] | max, 255] | min }}"
+  new_brightness_minus: "{{ [current_brightness - step, min_raw] | max }}"
 
-action:
+actions:
   - choose:
-      # Логика для крутилки ВПРАВО (Плюс)
+      # Крутилка ВПРАВО (Плюс)
       - conditions:
           - condition: template
-            value_template: "{{ trigger_entity == btn_right_ent and 'multi_press_' in event_type }}"
+            value_template: >-
+              {%- set can_run = trigger_entity == btn_right_ent and press_count > 0 -%}
+              {{ can_run
+                 and (is_light_on or turn_on_rotary)
+                 and (not is_light_on or new_brightness_plus > current_brightness) }}
         sequence:
           - action: light.turn_on
             target:
               entity_id: "{{ light_entity }}"
             data:
               brightness: "{{ new_brightness_plus }}"
+              transition: "{{ transition_var | float(0) }}"
 
-      # Логика для крутилки ВЛЕВО (Минус)
+      # Крутилка ВЛЕВО (Минус — только если свет уже включён)
       - conditions:
           - condition: template
-            value_template: "{{ trigger_entity == btn_left_ent and 'multi_press_' in event_type }}"
+            value_template: >-
+              {%- set can_run = trigger_entity == btn_left_ent and press_count > 0 -%}
+              {{ can_run
+                 and is_light_on
+                 and new_brightness_minus < current_brightness }}
         sequence:
           - action: light.turn_on
             target:
               entity_id: "{{ light_entity }}"
             data:
               brightness: "{{ new_brightness_minus }}"
+              transition: "{{ transition_var | float(0) }}"
 
-      # Логика для КНОПКИ: 1 нажатие
+      # КНОПКА: 1 нажатие
       - conditions:
           - condition: template
             value_template: "{{ trigger_entity == btn_main_ent and event_type == 'multi_press_1' }}"
         sequence: !input on_single_press
 
-      # Логика для КНОПКИ: 2 нажатия
+      # КНОПКА: 2 нажатия
       - conditions:
           - condition: template
             value_template: "{{ trigger_entity == btn_main_ent and event_type == 'multi_press_2' }}"
         sequence: !input on_double_press
 
-      # Логика для КНОПКИ: Долгое нажатие
+      # КНОПКА: Долгое нажатие
       - conditions:
           - condition: template
             value_template: "{{ trigger_entity == btn_main_ent and event_type == 'long_press' }}"
